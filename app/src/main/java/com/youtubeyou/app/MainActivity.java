@@ -752,13 +752,22 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onResume() {
-        super.onResume();
+protected void onResume() {
+    super.onResume();
 
-        if (root != null) {
-            root.setBackgroundColor(theme.getBackground());
-        }
+    if (root == null) return;
+
+    theme = new ThemeManager(this);
+
+    if ("shorts".equals(currentTab)) {
+        showShorts();
+    } else if ("search".equals(currentTab)) {
+        loadSearch(currentQuery);
+    } else {
+        showHome();
     }
+}
+    
 
     @Override
     public void onBackPressed() {
