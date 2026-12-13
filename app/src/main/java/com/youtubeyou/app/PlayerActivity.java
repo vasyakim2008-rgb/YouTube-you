@@ -6,6 +6,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebChromeClient;
 import android.graphics.Color;
+import android.net.Uri;
 
 public class PlayerActivity extends Activity {
 
@@ -13,6 +14,7 @@ public class PlayerActivity extends Activity {
 
     @Override
     public void onCreate(Bundle state) {
+
         super.onCreate(state);
 
         getWindow().setStatusBarColor(Color.BLACK);
@@ -23,14 +25,32 @@ public class PlayerActivity extends Activity {
 
         player.getSettings().setJavaScriptEnabled(true);
         player.getSettings().setDomStorageEnabled(true);
-        player.getSettings().setMediaPlaybackRequiresUserGesture(true);
+        player.getSettings()
+            .setMediaPlaybackRequiresUserGesture(true);
 
         player.setWebViewClient(new WebViewClient());
         player.setWebChromeClient(new WebChromeClient());
 
         setContentView(player);
 
-        player.loadUrl("https://m.youtube.com/");
+        String url = getIntent().getStringExtra("url");
+
+        if (url == null || !allowed(url)) {
+            url = "https://m.youtube.com/";
+        }
+
+        player.loadUrl(url);
+    }
+
+    private boolean allowed(String url) {
+
+        Uri uri = Uri.parse(url);
+
+        String host = uri.getHost();
+
+        return "https".equals(uri.getScheme())
+            && ("m.youtube.com".equals(host)
+            || "www.youtube.com".equals(host));
     }
 
     @Override
@@ -52,5 +72,11 @@ public class PlayerActivity extends Activity {
     protected void onResume() {
         super.onResume();
         player.onResume();
+    }
+
+    @Override
+    protected void onDestroy() {
+        player.destroy();
+        super.onDestroy();
     }
 }
