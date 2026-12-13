@@ -911,3 +911,4 @@ private void showCrash(Throwable e) {
 
     setContentView(debug);
 }
+}
