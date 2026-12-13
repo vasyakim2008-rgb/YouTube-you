@@ -1,33 +1,63 @@
 package com.youtubeyou.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.net.Uri;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.net.Uri;
+import android.graphics.drawable.GradientDrawable;
+import android.content.pm.ActivityInfo;
 import android.view.*;
-import android.webkit.*;
 import android.widget.*;
+
+import androidx.media3.common.Player;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.ui.PlayerView;
 
 public class PlayerActivity extends Activity {
 
-    private WebView webView;
-    private LinearLayout root;
-    private FrameLayout fullscreen;
-    private View customView;
-
-    private WebChromeClient.CustomViewCallback
-            fullscreenCallback;
-
+    private YouPlayer engine;
+    private PlayerView playerView;
     private ThemeManager theme;
+
+    private LinearLayout root;
+    private LinearLayout details;
+
+    private TextView title;
+    private TextView time;
+    private TextView playButton;
+    private TextView status;
+
+    private SeekBar seekBar;
+
+    private boolean seeking = false;
+    private boolean fullscreen = false;
+
+    private final Handler handler =
+            new Handler(Looper.getMainLooper());
+
+    private final Runnable ticker = new Runnable() {
+
+        @Override
+        public void run() {
+
+            updateProgress();
+            handler.postDelayed(this, 500);
+        }
+    };
 
     @Override
     public void onCreate(Bundle state) {
+
         super.onCreate(state);
 
         theme = new ThemeManager(this);
 
-        String url = getIntent().getStringExtra("url");
+        String url = getIntent()
+                .getStringExtra("url");
 
         if (url == null) {
             finish();
@@ -36,41 +66,107 @@ public class PlayerActivity extends Activity {
 
         Uri uri = Uri.parse(url);
 
-        String host = uri.getHost();
+        String id = uri.getQueryParameter("v");
 
-        if (!"https".equals(uri.getScheme())
-                || (!"m.youtube.com".equals(host)
-                && !"www.youtube.com".equals(host))) {
-            finish();
-            return;
-        }
-
-        String videoId = uri.getQueryParameter("v");
-
-        if (videoId == null
+        if (id == null
                 && uri.getPathSegments().size() == 2
                 && "shorts".equals(
                     uri.getPathSegments().get(0))) {
 
-            videoId = uri.getPathSegments().get(1);
+            id = uri.getPathSegments().get(1);
         }
+
+        if (id == null
+                || !id.matches("[A-Za-z0-9_-]{11}")) {
+
+            Toast.makeText(this,
+                    "Этот раздел пока недоступен",
+                    Toast.LENGTH_SHORT).show();
+
+            finish();
+            return;
+        }
+
+        engine = new YouPlayer(this);
 
         buildInterface();
 
-        if (videoId != null
-                && videoId.matches("[A-Za-z0-9_-]{11}")) {
+        engine.getPlayer().addListener(
+                new Player.Listener() {
 
-            loadVideo(videoId);
+            @Override
+            public void onIsPlayingChanged(
+                    boolean playing) {
 
-        } else {
-            webView.loadUrl(url);
-        }
+                playButton.setText(
+                        playing ? "Ⅱ" : "▶");
+            }
+
+            @Override
+            public void onPlaybackStateChanged(
+                    int state) {
+
+                if (state == Player.STATE_BUFFERING) {
+                    status.setText("Загрузка…");
+
+                } else if (state == Player.STATE_READY) {
+                    status.setText("");
+
+                } else if (state == Player.STATE_ENDED) {
+                    status.setText("Видео завершено");
+                }
+            }
+
+            @Override
+            public void onPlayerError(
+                    PlaybackException error) {
+
+                status.setText(
+                        "Ошибка: "
+                        + error.getErrorCodeName());
+            }
+        });
+
+        engine.load(id, new YouPlayer.Listener() {
+
+            @Override
+            public void onReady(String name) {
+
+                title.setText(name);
+            }
+
+            @Override
+            public void onError(String message) {
+
+                status.setText(message);
+            }
+        });
+
+        handler.post(ticker);
     }
 
     private int dp(float value) {
+
         return (int) (value *
                 getResources().getDisplayMetrics()
                         .density + 0.5f);
+    }
+
+    private GradientDrawable glass(
+            int color, int radius) {
+
+        GradientDrawable shape =
+                new GradientDrawable();
+
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+
+        shape.setStroke(dp(1),
+                theme.isLight()
+                        ? 0x22000000
+                        : 0x33FFFFFF);
+
+        return shape;
     }
 
     private TextView text(String value, int size) {
@@ -82,8 +178,26 @@ public class PlayerActivity extends Activity {
         view.setTextColor(theme.getText());
 
         view.setTypeface(Typeface.create(
-                "sans-serif-medium",
-                Typeface.NORMAL));
+                "sans-serif", Typeface.NORMAL));
+
+        return view;
+    }
+
+    private TextView button(
+            String value, Runnable task) {
+
+        TextView view = text(value, 20);
+
+        view.setGravity(Gravity.CENTER);
+
+        view.setPadding(
+                dp(14), dp(12),
+                dp(14), dp(12));
+
+        view.setBackground(
+                glass(theme.getSurface(), 24));
+
+        view.setOnClickListener(v -> task.run());
 
         return view;
     }
@@ -91,8 +205,12 @@ public class PlayerActivity extends Activity {
     private void buildInterface() {
 
         root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(theme.getBackground());
+
+        root.setOrientation(
+                LinearLayout.VERTICAL);
+
+        root.setBackgroundColor(
+                theme.getBackground());
 
         getWindow().setStatusBarColor(
                 theme.getBackground());
@@ -102,207 +220,337 @@ public class PlayerActivity extends Activity {
 
         setContentView(root);
 
-        LinearLayout header = new LinearLayout(this);
+        LinearLayout header =
+                new LinearLayout(this);
 
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(16), dp(12),
-                dp(16), dp(12));
 
-        TextView back = text("‹", 32);
-        back.setPadding(0, 0, dp(20), 0);
-        back.setOnClickListener(v -> finish());
+        header.setPadding(
+                dp(12), dp(8), dp(12), dp(8));
 
-        header.addView(back);
+        header.addView(
+                button("‹", this::finish));
 
-        TextView title = text("You Player", 22);
+        TextView logo = text("You Player", 22);
 
-        title.setTextColor(theme.getAccent());
+        logo.setTextColor(theme.getAccent());
 
-        header.addView(title,
+        logo.setPadding(dp(16), 0, 0, 0);
+
+        header.addView(logo,
                 new LinearLayout.LayoutParams(
                         0, -2, 1));
 
+        header.addView(
+                button("⚙", this::showSpeed));
+
         root.addView(header);
 
-        webView = new WebView(this);
+        playerView = new PlayerView(this);
 
-        webView.setBackgroundColor(Color.BLACK);
+        playerView.setUseController(false);
 
-        WebSettings settings = webView.getSettings();
+        playerView.setPlayer(engine.getPlayer());
 
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setMediaPlaybackRequiresUserGesture(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-
-        webView.setWebViewClient(new WebViewClient());
-
-        webView.setWebChromeClient(
-                new WebChromeClient() {
-
-            @Override
-            public void onShowCustomView(
-                    View view,
-                    CustomViewCallback callback) {
-
-                if (customView != null) {
-                    callback.onCustomViewHidden();
-                    return;
-                }
-
-                customView = view;
-                fullscreenCallback = callback;
-
-                fullscreen = new FrameLayout(
-                        PlayerActivity.this);
-
-                fullscreen.setBackgroundColor(
-                        Color.BLACK);
-
-                fullscreen.addView(view,
-                        new FrameLayout.LayoutParams(
-                                -1, -1));
-
-                setContentView(fullscreen);
-
-                getWindow().getDecorView()
-                        .setSystemUiVisibility(
-                            View.SYSTEM_UI_FLAG_FULLSCREEN
-                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-            }
-
-            @Override
-            public void onHideCustomView() {
-                exitFullscreen();
-            }
-        });
-
-        root.addView(webView,
-                new LinearLayout.LayoutParams(
-                        -1, 0, 1));
-    }
-
-    private void loadVideo(String id) {
+        playerView.setBackgroundColor(Color.BLACK);
 
         int width = getResources()
                 .getDisplayMetrics().widthPixels;
 
-        int height = Math.max(dp(200), width * 9 / 16);
-
-        webView.setLayoutParams(
+        root.addView(playerView,
                 new LinearLayout.LayoutParams(
-                        -1, height));
+                        -1, width * 9 / 16));
 
-        String html =
-                "<!DOCTYPE html>"
-                + "<html><head>"
-                + "<meta name='viewport' "
-                + "content='width=device-width,"
-                + "initial-scale=1'>"
-                + "<style>"
-                + "html,body{margin:0;padding:0;"
-                + "background:#000;width:100%;"
-                + "height:100%;overflow:hidden;}"
-                + "iframe{width:100%;height:100%;"
-                + "border:0;}"
-                + "</style></head><body>"
-                + "<iframe "
-                + "src='https://www.youtube.com/embed/"
-                + id
-                + "?playsinline=1&controls=1&rel=0'"
-                + "referrerpolicy='strict-origin-when-cross-origin' "
-                + "allow='autoplay; encrypted-media; "
-                + "picture-in-picture; fullscreen' "
-                + "allowfullscreen>"
-                + "</iframe></body></html>";
+        LinearLayout controls =
+                new LinearLayout(this);
 
-        webView.loadDataWithBaseURL(
-                "https://com.youtubeyou.app/",
-                html,
-                "text/html",
-                "UTF-8",
-                null);
+        controls.setOrientation(
+                LinearLayout.VERTICAL);
 
-        TextView label = text("YouTube You", 22);
+        controls.setPadding(
+                dp(12), dp(12), dp(12), dp(12));
 
-        label.setPadding(dp(16), dp(20),
-                dp(16), dp(8));
+        controls.setBackground(
+                glass(theme.getSurface(), 28));
 
-        root.addView(label);
+        LinearLayout.LayoutParams controlParams =
+                new LinearLayout.LayoutParams(-1, -2);
 
-        TextView info = text(
-                "Просмотр видео", 14);
+        controlParams.setMargins(
+                dp(10), dp(10), dp(10), dp(10));
 
-        info.setTextColor(theme.getSecondary());
+        root.addView(controls, controlParams);
 
-        info.setPadding(dp(16), 0,
-                dp(16), dp(16));
+        seekBar = new SeekBar(this);
 
-        root.addView(info);
+        seekBar.setMax(1000);
+
+        seekBar.setProgressTintList(
+                android.content.res.ColorStateList
+                        .valueOf(theme.getAccent()));
+
+        seekBar.setThumbTintList(
+                android.content.res.ColorStateList
+                        .valueOf(theme.getAccent()));
+
+        controls.addView(seekBar);
+
+        seekBar.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+
+            @Override
+            public void onStartTrackingTouch(
+                    SeekBar bar) {
+
+                seeking = true;
+            }
+
+            @Override
+            public void onProgressChanged(
+                    SeekBar bar,
+                    int progress,
+                    boolean fromUser) {
+
+                if (!fromUser) return;
+
+                long duration =
+                        engine.getPlayer().getDuration();
+
+                if (duration > 0) {
+
+                    long position =
+                            duration * progress / 1000;
+
+                    time.setText(
+                            format(position)
+                            + " / "
+                            + format(duration));
+                }
+            }
+
+            @Override
+            public void onStopTrackingTouch(
+                    SeekBar bar) {
+
+                long duration =
+                        engine.getPlayer().getDuration();
+
+                if (duration > 0) {
+
+                    engine.seek(
+                            duration
+                            * bar.getProgress()
+                            / 1000);
+                }
+
+                seeking = false;
+            }
+        });
+
+        time = text("0:00 / 0:00", 13);
+
+        time.setGravity(Gravity.CENTER);
+
+        controls.addView(time);
+
+        LinearLayout row =
+                new LinearLayout(this);
+
+        row.setGravity(Gravity.CENTER);
+
+        row.setPadding(0, dp(12), 0, dp(4));
+
+        row.addView(button(
+                "↶ 10", engine::rewind));
+
+        playButton = button(
+                "▶", engine::toggle);
+
+        playButton.setTextSize(28);
+
+        playButton.setTextColor(Color.WHITE);
+
+        playButton.setBackground(
+                glass(theme.getAccent(), 32));
+
+        LinearLayout.LayoutParams playParams =
+                new LinearLayout.LayoutParams(
+                        dp(64), dp(64));
+
+        playParams.setMargins(
+                dp(12), 0, dp(12), 0);
+
+        row.addView(playButton, playParams);
+
+        row.addView(button(
+                "10 ↷", engine::forward));
+
+        controls.addView(row);
+
+        LinearLayout options =
+                new LinearLayout(this);
+
+        options.setGravity(Gravity.CENTER);
+
+        options.addView(
+                button("Скорость", this::showSpeed));
+
+        options.addView(
+                button("⛶", this::toggleFullscreen));
+
+        controls.addView(options);
+
+        status = text("Подключение…", 13);
+
+        status.setGravity(Gravity.CENTER);
+
+        controls.addView(status);
+
+        ScrollView scroll = new ScrollView(this);
+
+        details = new LinearLayout(this);
+
+        details.setOrientation(
+                LinearLayout.VERTICAL);
+
+        details.setPadding(
+                dp(16), dp(12), dp(16), dp(24));
+
+        title = text("Загрузка видео…", 22);
+
+        details.addView(title);
+
+        TextView comments = text(
+                "Комментарии", 20);
+
+        comments.setPadding(0, dp(24), 0, dp(8));
+
+        details.addView(comments);
+
+        TextView placeholder = text(
+                "Комментарии пока не подключены",
+                14);
+
+        placeholder.setTextColor(
+                theme.getSecondary());
+
+        details.addView(placeholder);
+
+        scroll.addView(details);
+
+        root.addView(scroll,
+                new LinearLayout.LayoutParams(
+                        -1, 0, 1));
     }
 
-    private void exitFullscreen() {
+    private void updateProgress() {
 
-        if (customView == null) return;
+        if (engine == null
+                || seekBar == null
+                || seeking) return;
 
-        fullscreen.removeView(customView);
+        long duration =
+                engine.getPlayer().getDuration();
 
-        customView = null;
+        long position =
+                engine.getPlayer()
+                        .getCurrentPosition();
 
-        setContentView(root);
+        if (duration > 0) {
 
-        getWindow().getDecorView()
-                .setSystemUiVisibility(
-                    theme.isLight()
-                    ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-                    : 0);
+            seekBar.setProgress(
+                    (int) (position * 1000
+                            / duration));
 
-        if (fullscreenCallback != null) {
-            fullscreenCallback.onCustomViewHidden();
-            fullscreenCallback = null;
+            time.setText(
+                    format(position)
+                    + " / "
+                    + format(duration));
         }
     }
 
-    @Override
-    public void onBackPressed() {
+    private String format(long millis) {
 
-        if (customView != null) {
-            exitFullscreen();
+        long seconds =
+                Math.max(0, millis / 1000);
 
-        } else if (webView.canGoBack()) {
-            webView.goBack();
+        long hours = seconds / 3600;
+
+        long minutes = seconds % 3600 / 60;
+
+        long remainder = seconds % 60;
+
+        if (hours > 0) {
+
+            return String.format(
+                    java.util.Locale.US,
+                    "%d:%02d:%02d",
+                    hours, minutes, remainder);
+        }
+
+        return String.format(
+                java.util.Locale.US,
+                "%d:%02d", minutes, remainder);
+    }
+
+    private void showSpeed() {
+
+        String[] names = {
+                "0.5x", "0.75x", "1x",
+                "1.25x", "1.5x", "2x"
+        };
+
+        float[] values = {
+                0.5f, 0.75f, 1f,
+                1.25f, 1.5f, 2f
+        };
+
+        new AlertDialog.Builder(this)
+                .setTitle("Скорость видео")
+                .setItems(names, (dialog, index) ->
+                        engine.speed(values[index]))
+                .show();
+    }
+
+    private void toggleFullscreen() {
+
+        fullscreen = !fullscreen;
+
+        if (fullscreen) {
+
+            setRequestedOrientation(
+                    ActivityInfo
+                            .SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 
         } else {
-            super.onBackPressed();
+
+            setRequestedOrientation(
+                    ActivityInfo
+                            .SCREEN_ORIENTATION_PORTRAIT);
         }
     }
 
     @Override
     protected void onPause() {
+
         super.onPause();
-        webView.onPause();
-    }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-
-        if (webView != null) {
-            webView.onResume();
+        if (engine != null) {
+            engine.pause();
         }
     }
 
     @Override
     protected void onDestroy() {
 
-        exitFullscreen();
+        handler.removeCallbacksAndMessages(null);
 
-        if (webView != null) {
-            root.removeView(webView);
-            webView.destroy();
+        if (playerView != null) {
+            playerView.setPlayer(null);
+        }
+
+        if (engine != null) {
+            engine.release();
         }
 
         super.onDestroy();
