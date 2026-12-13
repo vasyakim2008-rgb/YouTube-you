@@ -4,325 +4,502 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Bundle;
 import android.content.Intent;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.drawable.GradientDrawable;
 import android.widget.*;
-import android.view.Gravity;
-import android.view.View;
+import android.view.*;
 import android.net.Uri;
+import android.util.LruCache;
+
+import com.youtubeyou.app.network.YouTubeApi;
+
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
     private ThemeManager theme;
     private LinearLayout root;
-    private LinearLayout content;
-    private String currentTab = "Главная";
-    private String category = "Все";
+    private LinearLayout feed;
+    private ScrollView scroll;
+
+    private final YouTubeApi api = new YouTubeApi();
+
+    private final ExecutorService network =
+            Executors.newSingleThreadExecutor();
+
+    private final ExecutorService images =
+            Executors.newFixedThreadPool(4);
+
+    private final LruCache<String, Bitmap> cache =
+            new LruCache<String, Bitmap>(24 * 1024 * 1024) {
+                @Override
+                protected int sizeOf(String key, Bitmap value) {
+                    return value.getByteCount();
+                }
+            };
+
+    private YouTubeApi.Feed popular;
+    private YouTubeApi.Feed shorts;
+
+    private String nextPage = "";
+    private String currentQuery = "";
+    private String currentTab = "home";
+    private int generation = 0;
+    private boolean loading = false;
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
         theme = new ThemeManager(this);
+        showHome();
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        buildUI();
+    private int dp(float value) {
+        return (int) (value *
+                getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private void buildUI() {
+    private GradientDrawable surface(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        return drawable;
+    }
+
+    private TextView text(String value, int size, boolean medium) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(theme.getText());
+
+        view.setTypeface(Typeface.create(
+                medium ? "sans-serif-medium" : "sans-serif",
+                Typeface.NORMAL
+        ));
+
+        return view;
+    }
+
+    private TextView action(String value, Runnable task) {
+        TextView view = text(value, 16, true);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(12), dp(12), dp(12), dp(12));
+        view.setOnClickListener(v -> task.run());
+        return view;
+    }
+
+    private LinearLayout vertical() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private void buildLayout() {
+
+        root = vertical();
+        root.setBackgroundColor(theme.getBackground());
 
         getWindow().setStatusBarColor(theme.getBackground());
         getWindow().setNavigationBarColor(theme.getBackground());
 
         getWindow().getDecorView().setSystemUiVisibility(
-            theme.isLight()
-            ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-            | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            : 0);
+                theme.isLight()
+                        ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                        | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                        : 0
+        );
 
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(theme.getBackground());
-        root.setPadding(dp(12), dp(8), dp(12), dp(8));
+        setContentView(root);
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(6), dp(8), dp(6));
 
-        TextView title = text("▶ YouTube You", 23);
-        title.setTextColor(theme.getAccent());
-        title.setTypeface(null, Typeface.BOLD);
+        TextView logo = text("▶", 25, true);
+        logo.setTextColor(theme.getAccent());
+        header.addView(logo);
+
+        TextView title = text(" YouTube You", 22, true);
 
         header.addView(title,
-            new LinearLayout.LayoutParams(0, -2, 1));
+                new LinearLayout.LayoutParams(
+                        0, dp(52), 1));
 
-        TextView search = text("⌕", 32);
-        search.setGravity(Gravity.CENTER);
-        search.setContentDescription("Поиск");
+        title.setGravity(Gravity.CENTER_VERTICAL);
 
-        header.addView(search,
-            new LinearLayout.LayoutParams(dp(44), dp(48)));
-
-        search.setOnClickListener(v -> showSearch());
-
-        TextView settings = text("⚙", 27);
-        settings.setGravity(Gravity.CENTER);
-        settings.setContentDescription("Настройки");
-
-        header.addView(settings,
-            new LinearLayout.LayoutParams(dp(44), dp(48)));
-
-        settings.setOnClickListener(v ->
-            startActivity(new Intent(
-                this, SettingsActivity.class)));
+        header.addView(action("⌕", this::showSearch));
+        header.addView(action("↻", this::refresh));
+        header.addView(action("⚙", () ->
+                startActivity(new Intent(
+                        this, SettingsActivity.class))));
 
         root.addView(header);
 
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
 
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
+        feed = vertical();
+        feed.setPadding(dp(12), dp(8), dp(12), dp(16));
 
-        scroll.addView(content);
+        scroll.addView(feed);
 
         root.addView(scroll,
-            new LinearLayout.LayoutParams(-1, 0, 1));
+                new LinearLayout.LayoutParams( -1, 0, 1));
 
-        if (currentTab.equals("Главная")) {
-            showHome();
-        } else if (currentTab.equals("Shorts")) {
-            showShorts();
-        } else if (currentTab.equals("Подписки")) {
-            showSubscriptions();
-        } else {
-            showProfile();
-        }
-
-        addNavigation();
-
-        setContentView(root);
+        buildNavigation();
     }
 
-    private void showHome() {
+    private void buildNavigation() {
 
-        HorizontalScrollView scroll =
-            new HorizontalScrollView(this);
+        LinearLayout nav = new LinearLayout(this);
+        nav.setGravity(Gravity.CENTER);
+        nav.setPadding(dp(4), dp(6), dp(4), dp(6));
 
-        scroll.setHorizontalScrollBarEnabled(false);
+        nav.setBackground(surface(theme.getSurface(), 28));
 
-        LinearLayout categories = new LinearLayout(this);
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(-1, dp(72));
+
+        params.setMargins(dp(10), dp(4), dp(10), dp(8));
+
+        root.addView(nav, params);
+
+        navItem(nav, "⌂", "Главная", "home",
+                this::showHome);
+
+        navItem(nav, "▶", "Shorts", "shorts",
+                this::showShorts);
+
+        navItem(nav, "▣", "Подписки", "subscriptions",
+                () -> openPlayer(
+                    "https://m.youtube.com/feed/subscriptions"));
+
+        navItem(nav, "◉", "Вы", "profile",
+                () -> openPlayer(
+                    "https://m.youtube.com/feed/you"));
+    }
+
+    private void navItem(LinearLayout nav,
+                         String icon,
+                         String name,
+                         String tab,
+                         Runnable task) {
+
+        LinearLayout item = vertical();
+        item.setGravity(Gravity.CENTER);
+
+        TextView symbol = text(icon, 24, true);
+        TextView label = text(name, 11, false);
+
+        if (currentTab.equals(tab)) {
+            symbol.setTextColor(theme.getAccent());
+            label.setTextColor(theme.getAccent());
+        }
+
+        item.addView(symbol);
+        item.addView(label);
+
+        nav.addView(item,
+                new LinearLayout.LayoutParams(0, -1, 1));
+
+        item.setOnClickListener(v -> task.run());
+    }
+
+    private void categories() {
+
+        HorizontalScrollView horizontal =
+                new HorizontalScrollView(this);
+
+        horizontal.setHorizontalScrollBarEnabled(false);
+
+        LinearLayout row = new LinearLayout(this);
 
         String[] names = {
-            "Все", "Музыка", "Игры",
-            "Новости", "Технологии", "Спорт"
+                "Все", "Музыка", "Игры",
+                "Новости", "Технологии", "Спорт"
         };
 
         for (String name : names) {
 
-            TextView chip = text(name, 14);
-            chip.setPadding(dp(16), dp(10),
-                dp(16), dp(10));
+            TextView chip = action(name, () -> {
+                if (name.equals("Все")) {
+                    showHome();
+                } else {
+                    loadSearch(name);
+                }
+            });
 
+            chip.setTextSize(14);
             chip.setBackground(surface(
-                name.equals(category)));
+                    name.equals("Все")
+                            ? theme.getAccent()
+                            : theme.getSurface(), 18));
 
-            if (name.equals(category)) {
-                chip.setTextColor(
-                    android.graphics.Color.BLACK);
+            if (name.equals("Все")) {
+                chip.setTextColor(Color.WHITE);
             }
 
             LinearLayout.LayoutParams p =
-                new LinearLayout.LayoutParams(-2, -2);
+                    new LinearLayout.LayoutParams(-2, dp(44));
 
-            p.setMargins(0, dp(8), dp(8), dp(12));
-
-            categories.addView(chip, p);
-
-            chip.setOnClickListener(v -> {
-                category = name;
-                buildUI();
-            });
+            p.setMargins(0, 0, dp(8), 0);
+            row.addView(chip, p);
         }
 
-        scroll.addView(categories);
-        content.addView(scroll);
+        horizontal.addView(row);
+        feed.addView(horizontal);
+        space(16);
+    }
 
-        TextView heading = text(
-            category.equals("Все")
-            ? "Рекомендации"
-            : category, 22);
+    private void space(int height) {
+        feed.addView(new View(this),
+                new LinearLayout.LayoutParams(-1, dp(height)));
+    }
 
-        heading.setTypeface(null, Typeface.BOLD);
-        content.addView(heading);
+    private void status(String message) {
+        TextView view = text(message, 15, false);
+        view.setPadding(dp(12), dp(24), dp(12), dp(24));
+        view.setGravity(Gravity.CENTER);
+        feed.addView(view);
+    }
 
-        addCard(
-            "▶",
-            "Смотреть видео",
-            "Открыть YouTube",
-            () -> openPlayer(
-                category.equals("Все")
-                ? "https://m.youtube.com/"
-                : searchUrl(category)));
+    private void showHome() {
 
-        addCard(
-            "♫",
-            "Музыка",
-            "Музыкальные видео",
-            () -> openPlayer(searchUrl("Музыка")));
+        currentTab = "home";
+        currentQuery = "";
+        int requestId = ++generation;
 
-        addCard(
-            "▶",
-            "Популярные видео",
-            "Смотреть на YouTube",
-            () -> openPlayer(
-                "https://m.youtube.com/feed/trending"));
+        buildLayout();
+        categories();
 
-        TextView note = text(
-            "Собственная лента видео будет подключена "
-            + "через YouTube Data API.", 13);
+        if (popular != null) {
+            renderHome();
+            return;
+        }
 
-        note.setTextColor(theme.getSecondary());
-        note.setPadding(dp(8), dp(16), dp(8), dp(16));
+        status("Загрузка видео…");
 
-        content.addView(note);
+        network.execute(() -> {
+            try {
+                YouTubeApi.Feed result = api.popular("");
+
+                runOnUiThread(() -> {
+                    if (requestId != generation || isDestroyed())
+                        return;
+
+                    popular = result;
+                    renderHome();
+                });
+
+                if (shorts == null) {
+                    try {
+                        YouTubeApi.Feed shortResult =
+                                api.shortVideos("");
+
+                        runOnUiThread(() -> {
+                            if (isDestroyed()) return;
+
+                            shorts = shortResult;
+
+                            if (requestId == generation) {
+                                renderHome();
+                            }
+                        });
+
+                    } catch (Exception ignored) {
+                        // Основная лента продолжает работать.
+                    }
+                }
+
+            } catch (Exception e) {
+                showError(requestId, e);
+            }
+        });
+    }
+
+    private void renderHome() {
+
+        feed.removeAllViews();
+        categories();
+
+        if (popular.videos.isEmpty()) {
+            status("Видео не найдены");
+        }
+
+        for (int i = 0; i < popular.videos.size(); i++) {
+
+            if (i == 2 && shorts != null) {
+                addShortsShelf();
+            }
+
+            addVideo(popular.videos.get(i));
+        }
+
+        if (popular.videos.size() < 3 && shorts != null) {
+            addShortsShelf();
+        }
+
+        nextPage = popular.nextPageToken;
+        addMore();
+    }
+
+    private void addVideo(YouTubeApi.Video video) {
+
+        LinearLayout card = vertical();
+
+        card.setBackground(surface(theme.getSurface(), 20));
+        card.setClipToOutline(true);
+
+        FrameLayout preview = new FrameLayout(this);
+
+        int width = getResources()
+                .getDisplayMetrics().widthPixels - dp(24);
+
+        int height = width * 9 / 16;
+
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setBackgroundColor(theme.getSurface());
+
+        preview.addView(image,
+                new FrameLayout.LayoutParams(-1, -1));
+
+        loadImage(video.thumbnail, image);
+
+        String duration = formatDuration(video.duration);
+
+        if (!duration.isEmpty()) {
+
+            TextView time = text(duration, 12, true);
+            time.setTextColor(Color.WHITE);
+            time.setPadding(dp(6), dp(3), dp(6), dp(3));
+            time.setBackground(surface(0xDD000000, 6));
+
+            FrameLayout.LayoutParams timeParams =
+                    new FrameLayout.LayoutParams(-2, -2,
+                            Gravity.BOTTOM | Gravity.RIGHT);
+
+            timeParams.setMargins(0, 0, dp(8), dp(8));
+            preview.addView(time, timeParams);
+        }
+
+        card.addView(preview,
+                new LinearLayout.LayoutParams(-1, height));
+
+        TextView title = text(video.title, 16, true);
+        title.setMaxLines(3);
+        title.setPadding(dp(12), dp(12), dp(12), dp(4));
+        card.addView(title);
+
+        String info = video.channel;
+
+        if (!video.views.isEmpty()) {
+            info += " • " + formatViews(video.views);
+        }
+
+        TextView details = text(info, 13, false);
+        details.setTextColor(theme.getSecondary());
+        details.setPadding(dp(12), 0, dp(12), dp(14));
+        card.addView(details);
+
+        card.setOnClickListener(v ->
+                openPlayer("https://m.youtube.com/watch?v="
+                        + Uri.encode(video.id)));
+
+        feed.addView(card);
+        space(16);
+    }
+
+    private void addShortsShelf() {
+
+        TextView title = text("▶  Короткие видео", 22, true);
+        title.setTextColor(theme.getAccent());
+        feed.addView(title);
+
+        space(12);
+
+        HorizontalScrollView horizontal =
+                new HorizontalScrollView(this);
+
+        horizontal.setHorizontalScrollBarEnabled(false);
+
+        LinearLayout row = new LinearLayout(this);
+
+        for (YouTubeApi.Video video : shorts.videos) {
+
+            LinearLayout card = vertical();
+            card.setBackground(surface(theme.getSurface(), 20));
+            card.setClipToOutline(true);
+
+            ImageView image = new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+
+            card.addView(image,
+                    new LinearLayout.LayoutParams(-1, dp(240)));
+
+            loadImage(video.thumbnail, image);
+
+            TextView name = text(video.title, 13, true);
+            name.setMaxLines(3);
+            name.setPadding(dp(8), dp(8), dp(8), dp(8));
+
+            card.addView(name);
+
+            LinearLayout.LayoutParams p =
+                    new LinearLayout.LayoutParams(dp(145), -2);
+
+            p.setMargins(0, 0, dp(10), 0);
+
+            row.addView(card, p);
+
+            card.setOnClickListener(v ->
+                    openPlayer("https://m.youtube.com/watch?v="
+                            + Uri.encode(video.id)));
+        }
+
+        horizontal.addView(row);
+        feed.addView(horizontal);
+
+        space(20);
     }
 
     private void showShorts() {
 
-        content.addView(text("Shorts", 26));
+        currentTab = "shorts";
+        int requestId = ++generation;
 
-        addCard(
-            "▶",
-            "Короткие видео",
-            "Открыть YouTube Shorts",
-            () -> openPlayer(
-                "https://m.youtube.com/shorts/"));
-    }
+        buildLayout();
 
-    private void showSubscriptions() {
-
-        content.addView(text("Подписки", 26));
-
-        addCard(
-            "▤",
-            "Мои подписки",
-            "Открыть подписки YouTube",
-            () -> openPlayer(
-                "https://m.youtube.com/feed/subscriptions"));
-
-        content.addView(text(
-            "Собственная синхронизация аккаунта "
-            + "пока не подключена.", 14));
-    }
-
-    private void showProfile() {
-
-        content.addView(text("Вы", 26));
-
-        addCard(
-            "●",
-            "Аккаунт YouTube",
-            "Открыть профиль",
-            () -> openPlayer(
-                "https://m.youtube.com/feed/you"));
-
-        addCard(
-            "◷",
-            "История",
-            "История просмотров YouTube",
-            () -> openPlayer(
-                "https://m.youtube.com/feed/history"));
-
-        addCard(
-            "⚙",
-            "Настройки",
-            "You Colors и You Connect",
-            () -> startActivity(new Intent(
-                this, SettingsActivity.class)));
-    }
-
-    private void addCard(String symbol,
-                         String title,
-                         String subtitle,
-                         Runnable action) {
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(12), dp(12), dp(12), dp(12));
-        card.setBackground(surface(false));
-
-        TextView preview = text(symbol, 48);
-        preview.setGravity(Gravity.CENTER);
-        preview.setTextColor(theme.getAccent());
-
-        card.addView(preview,
-            new LinearLayout.LayoutParams(-1, dp(130)));
-
-        TextView name = text(title, 18);
-        name.setTypeface(null, Typeface.BOLD);
-        card.addView(name);
-
-        TextView desc = text(subtitle, 14);
-        desc.setTextColor(theme.getSecondary());
-        card.addView(desc);
-
-        LinearLayout.LayoutParams p =
-            new LinearLayout.LayoutParams(-1, -2);
-
-        p.setMargins(0, dp(8), 0, dp(8));
-
-        content.addView(card, p);
-
-        card.setOnClickListener(v -> action.run());
-    }
-
-    private void addNavigation() {
-
-        LinearLayout nav = new LinearLayout(this);
-        nav.setGravity(Gravity.CENTER);
-        nav.setPadding(dp(4), dp(8), dp(4), dp(8));
-        nav.setBackground(surface(false));
-
-        String[] icons = {"⌂", "▶", "▤", "●"};
-
-        String[] tabs = {
-            "Главная", "Shorts", "Подписки", "Вы"
-        };
-
-        for (int i = 0; i < tabs.length; i++) {
-
-            final String tab = tabs[i];
-
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setGravity(Gravity.CENTER);
-
-            TextView icon = text(icons[i], 26);
-            icon.setGravity(Gravity.CENTER);
-
-            TextView name = text(tab, 11);
-            name.setGravity(Gravity.CENTER);
-
-            if (currentTab.equals(tab)) {
-                icon.setTextColor(theme.getAccent());
-                name.setTextColor(theme.getAccent());
-            }
-
-            item.addView(icon);
-            item.addView(name);
-
-            nav.addView(item,
-                new LinearLayout.LayoutParams(0, dp(52), 1));
-
-            item.setOnClickListener(v -> {
-                currentTab = tab;
-                buildUI();
-            });
+        if (shorts != null) {
+            addShortsShelf();
+            return;
         }
 
-        root.addView(nav);
+        status("Загрузка коротких видео…");
+
+        network.execute(() -> {
+            try {
+                YouTubeApi.Feed result = api.shortVideos("");
+
+                runOnUiThread(() -> {
+                    if (requestId != generation || isDestroyed())
+                        return;
+
+                    shorts = result;
+                    feed.removeAllViews();
+                    addShortsShelf();
+                });
+
+            } catch (Exception e) {
+                showError(requestId, e);
+            }
+        });
     }
 
     private void showSearch() {
@@ -331,62 +508,271 @@ public class MainActivity extends Activity {
         input.setSingleLine(true);
         input.setHint("Поиск видео");
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
-            .setTitle("Поиск YouTube")
-            .setView(input)
-            .setNegativeButton("Отмена", null)
-            .setPositiveButton("Найти", (d, w) -> {
+        new AlertDialog.Builder(this)
+                .setTitle("Поиск YouTube")
+                .setView(input)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Найти", (dialog, which) -> {
 
-                String query =
-                    input.getText().toString().trim();
+                    String query = input.getText()
+                            .toString().trim();
 
-                if (!query.isEmpty()) {
-                    openPlayer(searchUrl(query));
-                }
-            }).create();
-
-        dialog.show();
+                    if (!query.isEmpty()) {
+                        loadSearch(query);
+                    }
+                })
+                .show();
     }
 
-    private String searchUrl(String query) {
-        return "https://m.youtube.com/results?search_query="
-            + Uri.encode(query);
+    private void loadSearch(String query) {
+
+        currentTab = "search";
+        currentQuery = query;
+        int requestId = ++generation;
+
+        buildLayout();
+        status("Поиск: " + query);
+
+        network.execute(() -> {
+            try {
+                YouTubeApi.Feed result = api.search(query, "");
+
+                runOnUiThread(() -> {
+                    if (requestId != generation || isDestroyed())
+                        return;
+
+                    feed.removeAllViews();
+
+                    if (result.videos.isEmpty()) {
+                        status("Ничего не найдено");
+                    }
+
+                    for (YouTubeApi.Video video : result.videos) {
+                        addVideo(video);
+                    }
+
+                    nextPage = result.nextPageToken;
+                    addMore();
+                });
+
+            } catch (Exception e) {
+                showError(requestId, e);
+            }
+        });
+    }
+
+    private void addMore() {
+
+        if (nextPage.isEmpty()) return;
+
+        TextView more = action("Загрузить ещё", () -> {});
+
+        more.setBackground(surface(theme.getSurface(), 20));
+
+        feed.addView(more);
+
+        more.setOnClickListener(v -> {
+
+            if (loading) return;
+
+            loading = true;
+            more.setText("Загрузка…");
+
+            String token = nextPage;
+            String query = currentQuery;
+            int requestId = generation;
+
+            network.execute(() -> {
+                try {
+
+                    YouTubeApi.Feed result = query.isEmpty()
+                            ? api.popular(token)
+                            : api.search(query, token);
+
+                    runOnUiThread(() -> {
+
+                        loading = false;
+
+                        if (requestId != generation || isDestroyed())
+                            return;
+
+                        feed.removeView(more);
+
+                        for (YouTubeApi.Video video : result.videos) {
+                            addVideo(video);
+                        }
+
+                        if (query.isEmpty() && popular != null) {
+                            popular.videos.addAll(result.videos);
+                            popular.nextPageToken =
+                                    result.nextPageToken;
+                        }
+
+                        nextPage = result.nextPageToken;
+                        addMore();
+                    });
+
+                } catch (Exception e) {
+                    runOnUiThread(() -> {
+                        loading = false;
+                        more.setText("Повторить загрузку");
+                    });
+                }
+            });
+        });
+    }
+
+    private void loadImage(String url, ImageView image) {
+
+        if (url == null || url.isEmpty()) return;
+
+        Bitmap saved = cache.get(url);
+
+        if (saved != null) {
+            image.setImageBitmap(saved);
+            return;
+        }
+
+        images.execute(() -> {
+            try {
+                java.net.URLConnection connection =
+                        new URL(url).openConnection();
+
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(10000);
+
+                Bitmap bitmap;
+
+                try (java.io.InputStream stream =
+                             connection.getInputStream()) {
+                    bitmap = BitmapFactory.decodeStream(stream);
+                }
+
+                if (bitmap != null) {
+                    cache.put(url, bitmap);
+
+                    runOnUiThread(() -> {
+                        if (!isDestroyed()) {
+                            image.setImageBitmap(bitmap);
+                        }
+                    });
+                }
+
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private String formatViews(String value) {
+
+        try {
+            long count = Long.parseLong(value);
+
+            if (count >= 1000000) {
+                return String.format(
+                        java.util.Locale.US,
+                        "%.1f млн просмотров",
+                        count / 1000000.0);
+            }
+
+            if (count >= 1000) {
+                return count / 1000 + " тыс. просмотров";
+            }
+
+            return count + " просмотров";
+
+        } catch (Exception e) {
+            return value;
+        }
+    }
+
+    private String formatDuration(String value) {
+
+        try {
+            long seconds =
+                    java.time.Duration.parse(value).getSeconds();
+
+            long hours = seconds / 3600;
+            long minutes = seconds % 3600 / 60;
+            long remainder = seconds % 60;
+
+            if (hours > 0) {
+                return String.format(
+                        java.util.Locale.US,
+                        "%d:%02d:%02d",
+                        hours, minutes, remainder);
+            }
+
+            return String.format(
+                    java.util.Locale.US,
+                    "%d:%02d", minutes, remainder);
+
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void showError(int requestId, Exception e) {
+
+        runOnUiThread(() -> {
+
+            if (requestId != generation || isDestroyed())
+                                return;
+
+            feed.removeAllViews();
+
+            status("Не удалось загрузить видео\n"
+                    + e.getMessage());
+
+            feed.addView(action("Повторить", this::refresh));
+        });
+    }
+
+    private void refresh() {
+
+        if (currentTab.equals("search")) {
+            loadSearch(currentQuery);
+
+        } else if (currentTab.equals("shorts")) {
+            shorts = null;
+            showShorts();
+
+        } else {
+            popular = null;
+            shorts = null;
+            showHome();
+        }
     }
 
     private void openPlayer(String url) {
 
-        Intent intent = new Intent(
-            this, PlayerActivity.class);
-
+        Intent intent = new Intent(this, PlayerActivity.class);
         intent.putExtra("url", url);
         startActivity(intent);
     }
 
-    private GradientDrawable surface(boolean selected) {
+    @Override
+    protected void onResume() {
+        super.onResume();
 
-        GradientDrawable bg = new GradientDrawable();
-
-        bg.setColor(selected
-            ? theme.getAccent()
-            : theme.getSurface());
-
-        bg.setCornerRadius(dp(22));
-
-        return bg;
+        if (root != null) {
+            root.setBackgroundColor(theme.getBackground());
+        }
     }
 
-    private TextView text(String value, int size) {
-
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(theme.getText());
-
-        return view;
+    @Override
+    public void onBackPressed() {
+        if (!currentTab.equals("home")) {
+            showHome();
+        } else {
+            super.onBackPressed();
+        }
     }
 
-    private int dp(float value) {
-        return Math.round(value *
-            getResources().getDisplayMetrics().density);
+    @Override
+    protected void onDestroy() {
+        network.shutdownNow();
+        images.shutdownNow();
+        super.onDestroy();
     }
-            }
+}
