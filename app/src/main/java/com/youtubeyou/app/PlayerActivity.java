@@ -55,11 +55,19 @@ public class PlayerActivity extends Activity {
         }
     };
 
-    @Override
-    public void onCreate(Bundle state) {
-        super.onCreate(state);
+@Override
+public void onCreate(Bundle state) {
+    super.onCreate(state);
 
-        theme = new ThemeManager(this);
+    try {
+        startPlayer();
+    } catch (Throwable e) {
+        showCrash(e);
+    }
+}
+
+private void startPlayer() {
+    theme = new ThemeManager(this);
 
         String url = getIntent()
                 .getStringExtra("url");
@@ -819,4 +827,87 @@ public class PlayerActivity extends Activity {
 
         super.onDestroy();
     }
-}
+private void showCrash(Throwable e) {
+
+    handler.removeCallbacksAndMessages(null);
+
+    String report =
+        android.util.Log.getStackTraceString(e);
+
+    android.util.Log.e("YouDebug",
+        "Player crash", e);
+
+    android.widget.LinearLayout debug =
+        new android.widget.LinearLayout(this);
+
+    debug.setOrientation(
+        android.widget.LinearLayout.VERTICAL);
+
+    debug.setBackgroundColor(0xFF101010);
+    debug.setPadding(32, 48, 32, 32);
+
+    android.widget.TextView heading =
+        new android.widget.TextView(this);
+
+    heading.setText("You Debug");
+    heading.setTextSize(30);
+    heading.setTextColor(0xFFFFFFFF);
+
+    debug.addView(heading);
+
+    android.widget.TextView subtitle =
+        new android.widget.TextView(this);
+
+    subtitle.setText("Ошибка запуска You Player");
+    subtitle.setTextSize(16);
+    subtitle.setTextColor(0xFFFF6666);
+
+    debug.addView(subtitle);
+
+    android.widget.ScrollView scroll =
+        new android.widget.ScrollView(this);
+
+    android.widget.TextView details =
+        new android.widget.TextView(this);
+
+    details.setText(report);
+    details.setTextSize(12);
+    details.setTextColor(0xFFDDDDDD);
+    details.setTextIsSelectable(true);
+
+    details.setTypeface(
+        android.graphics.Typeface.MONOSPACE);
+
+    scroll.addView(details);
+
+    debug.addView(scroll,
+        new android.widget.LinearLayout.LayoutParams(
+            -1, 0, 1f));
+
+    android.widget.Button copy =
+        new android.widget.Button(this);
+
+    copy.setText("Скопировать ошибку");
+
+    copy.setOnClickListener(v -> {
+        android.content.ClipboardManager clipboard =
+            (android.content.ClipboardManager)
+            getSystemService(CLIPBOARD_SERVICE);
+
+        clipboard.setPrimaryClip(
+            android.content.ClipData.newPlainText(
+                "You Debug", report));
+    });
+
+    debug.addView(copy);
+
+    android.widget.Button back =
+        new android.widget.Button(this);
+
+    back.setText("Вернуться назад");
+    back.setOnClickListener(v -> finish());
+
+    debug.addView(back);
+
+    setContentView(debug);
+}}
