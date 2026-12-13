@@ -11,6 +11,10 @@
         android:allowBackup="false">
 
         <activity
+            android:name=".PlayerActivity"
+            android:exported="false"/>
+
+        <activity
             android:name=".MainActivity"
             android:exported="true">
 
