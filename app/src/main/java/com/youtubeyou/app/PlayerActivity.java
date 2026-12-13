@@ -910,4 +910,25 @@ private void showCrash(Throwable e) {
     debug.addView(back);
 
     setContentView(debug);
+}private void showCrash(Throwable e) {
+    handler.removeCallbacksAndMessages(null);
+
+    String error =
+        android.util.Log.getStackTraceString(e);
+
+    android.widget.TextView text =
+        new android.widget.TextView(this);
+
+    text.setText("You Debug\n\n" + error);
+    text.setTextColor(0xFFFFFFFF);
+    text.setBackgroundColor(0xFF101010);
+    text.setTextSize(13);
+    text.setPadding(24, 40, 24, 24);
+    text.setTextIsSelectable(true);
+
+    android.widget.ScrollView scroll =
+        new android.widget.ScrollView(this);
+
+    scroll.addView(text);
+    setContentView(scroll);
 }}
