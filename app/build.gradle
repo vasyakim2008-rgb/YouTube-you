@@ -10,8 +10,8 @@ android {
         applicationId "com.youtubeyou.app"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "0.1 Alpha"
+        versionCode 4
+        versionName "0.4 Alpha"
     }
 
     compileOptions {
