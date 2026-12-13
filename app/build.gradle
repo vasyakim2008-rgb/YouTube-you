@@ -2,6 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
+def youtubeApiKey = System.getenv("YOUTUBE_API_KEY") ?: ""
+
 android {
     namespace 'com.youtubeyou.app'
     compileSdk 34
@@ -10,8 +12,16 @@ android {
         applicationId "com.youtubeyou.app"
         minSdk 26
         targetSdk 34
-        versionCode 5
-        versionName "0.5 Alpha"
+
+        versionCode 6
+        versionName "0.6 Alpha"
+
+        buildConfigField "String", "YOUTUBE_API_KEY",
+                "\"${youtubeApiKey}\""
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     compileOptions {
