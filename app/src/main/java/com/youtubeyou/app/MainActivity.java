@@ -13,34 +13,68 @@ import com.youtubeyou.app.network.YouConnect;
 
 public class MainActivity extends Activity {
 
-    private final int accent = Color.parseColor("#20B986");
+    private ThemeManager theme;
+    private int accent;
     private TextView status;
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        theme = new ThemeManager(this);
+    }
 
-        super.onCreate(savedInstanceState);
+    @Override
+    protected void onResume() {
+        super.onResume();
+        buildUI();
+    }
+
+    private void buildUI() {
+
+        accent = theme.getAccent();
 
         getWindow().setStatusBarColor(Color.BLACK);
         getWindow().setNavigationBarColor(Color.BLACK);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.BLACK);
-        root.setPadding(24, 24, 24, 24);
+        root.setBackgroundColor(theme.getBackground());
+        root.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
         title.setText("▶ YouTube You");
-        title.setTextSize(28);
+        title.setTextSize(26);
         title.setTextColor(accent);
         title.setTypeface(null, Typeface.BOLD);
-        root.addView(title);
+
+        header.addView(title,
+                new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView settings = new TextView(this);
+        settings.setText("⚙");
+        settings.setTextSize(30);
+        settings.setTextColor(accent);
+        settings.setGravity(Gravity.CENTER);
+        settings.setContentDescription("Настройки");
+
+        header.addView(settings,
+                new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        settings.setOnClickListener(v ->
+                startActivity(new Intent(
+                        this, SettingsActivity.class)));
+
+        root.addView(header);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("You Connect Engine 0.2");
+        subtitle.setText("YouTube You 0.3 Alpha");
         subtitle.setTextColor(Color.LTGRAY);
-        subtitle.setTextSize(16);
-        subtitle.setPadding(0, 12, 0, 32);
+        subtitle.setTextSize(14);
+        subtitle.setPadding(0, dp(8), 0, dp(24));
+
         root.addView(subtitle);
 
         Button watch = createButton("▶ Смотреть YouTube");
@@ -52,24 +86,23 @@ public class MainActivity extends Activity {
         root.addView(dns);
 
         status = new TextView(this);
-        status.setText("You Connect готов к проверке");
+        status.setText("You Connect готов");
         status.setTextColor(Color.WHITE);
-        status.setTextSize(17);
-        status.setPadding(24, 32, 24, 32);
+        status.setTextSize(16);
         status.setGravity(Gravity.CENTER);
+        status.setPadding(0, dp(24), 0, dp(24));
 
         root.addView(status);
 
-        watch.setOnClickListener(v -> {
-            Intent intent = new Intent(
-                MainActivity.this,
-                PlayerActivity.class
-            );
-            startActivity(intent);
-        });
+        watch.setOnClickListener(v ->
+                startActivity(new Intent(
+                        this, PlayerActivity.class)));
 
-        direct.setOnClickListener(v -> testConnection(false));
-        dns.setOnClickListener(v -> testConnection(true));
+        direct.setOnClickListener(v ->
+                testConnection(false));
+
+        dns.setOnClickListener(v ->
+                testConnection(true));
 
         setContentView(root);
     }
@@ -80,18 +113,19 @@ public class MainActivity extends Activity {
         button.setText(text);
         button.setTextColor(Color.WHITE);
         button.setAllCaps(false);
+        button.setTextSize(16);
 
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.parseColor("#16372E"));
-        background.setCornerRadius(32);
-        background.setStroke(2, accent);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#25252D"));
+        bg.setCornerRadius(dp(20));
+        bg.setStroke(dp(1), accent);
 
-        button.setBackground(background);
+        button.setBackground(bg);
 
         LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(-1, 120);
+                new LinearLayout.LayoutParams(-1, dp(56));
 
-        params.setMargins(0, 8, 0, 8);
+        params.setMargins(0, dp(5), 0, dp(5));
         button.setLayoutParams(params);
 
         return button;
@@ -99,14 +133,21 @@ public class MainActivity extends Activity {
 
     private void testConnection(boolean secureDns) {
 
-        status.setText("Проверяем подключение...");
+        TextView currentStatus = status;
+        currentStatus.setText("Проверяем подключение...");
 
         new Thread(() -> {
 
             String result = YouConnect.test(secureDns);
 
-            runOnUiThread(() -> status.setText(result));
+            runOnUiThread(() ->
+                    currentStatus.setText(result));
 
         }).start();
     }
-}
+
+    private int dp(float value) {
+        return Math.round(value *
+                getResources().getDisplayMetrics().density);
+    }
+    }
