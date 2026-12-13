@@ -21,8 +21,18 @@ public class YouTubeApi {
     private final OkHttpClient client;
 
     public YouTubeApi() {
-        client = YouConnect.createClient(false);
+    OkHttpClient temp;
+
+    try {
+        temp = YouConnect.createClient(false);
+    } catch (Exception e) {
+        temp = new OkHttpClient.Builder()
+                .build();
     }
+
+    client = temp;
+    }
+    
 
     public static class Video {
         public String id = "";
