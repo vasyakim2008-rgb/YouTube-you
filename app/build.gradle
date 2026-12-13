@@ -13,8 +13,8 @@ android {
         minSdk 26
         targetSdk 34
 
-        versionCode 6
-        versionName "0.6 Alpha"
+        versionCode 7
+        versionName "0.7 Alpha"
 
         buildConfigField "String", "YOUTUBE_API_KEY",
                 "\"${youtubeApiKey}\""
@@ -33,4 +33,11 @@ android {
 dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0'
+
+    implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.27.1'
+
+    implementation 'androidx.media3:media3-exoplayer:1.4.1'
+    implementation 'androidx.media3:media3-ui:1.4.1'
+    implementation 'androidx.media3:media3-exoplayer-dash:1.4.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.4.1'
 }
