@@ -138,7 +138,13 @@ public class PlayerActivity extends Activity {
 
             @Override
             public void onIsPlayingChanged(
-                boolean playing) {
+                boolean playing) {if (playing) {
+    getWindow().addFlags(
+        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+} else {
+    getWindow().clearFlags(
+        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
 
                 play.animation.animate(
                     playing, play);
