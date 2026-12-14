@@ -39,12 +39,15 @@ public class YouPlayer {
     public YouPlayer(Context context) {
 
         NewPipe.init(new YouDownloader());
-
-        DefaultLoadControl buffer =
-            new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    15000, 50000, 1500, 3000)
-                .build();
+DefaultLoadControl buffer =
+    new DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            30000,
+            90000,
+            2000,
+            3000)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build();
 
         player = new ExoPlayer.Builder(context)
             .setLoadControl(buffer)
@@ -55,17 +58,41 @@ public class YouPlayer {
         return player;
     }
 
-    private MediaSource source(String url) {
+ 
+private MediaSource source(String url) {
 
-        DefaultHttpDataSource.Factory factory =
-            new DefaultHttpDataSource.Factory()
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(25000)
-                .setUserAgent("YouTubeYou/0.8");
+    DefaultHttpDataSource.Factory factory =
+        new DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(25000)
+            .setUserAgent("YouTubeYou/0.8");
 
-        return new ProgressiveMediaSource.Factory(factory)
-            .createMediaSource(MediaItem.fromUri(url));
-    }
+    return new ProgressiveMediaSource.Factory(factory)
+        .setLoadErrorHandlingPolicy(
+            new androidx.media3.exoplayer.upstream
+                .DefaultLoadErrorHandlingPolicy(5) {
+
+                @Override
+                public long getRetryDelayMsFor(
+                    LoadErrorInfo errorInfo) {
+
+                    if (errorInfo.errorCount > 5) {
+                        return androidx.media3.common.C.TIME_UNSET;
+                    }
+
+                    long delay =
+                        super.getRetryDelayMsFor(errorInfo);
+
+                    if (delay == androidx.media3.common.C.TIME_UNSET) {
+                        return delay;
+                    }
+
+                    return 2000;
+                }
+            })
+        .createMediaSource(MediaItem.fromUri(url));
+}
+
 
     private boolean valid(String url) {
         return url != null &&
