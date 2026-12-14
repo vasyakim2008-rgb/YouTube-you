@@ -9,15 +9,14 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.youtubeyou.app"
+        applicationId 'com.youtubeyou.app'
         minSdk 26
         targetSdk 34
 
         versionCode 7
         versionName "0.7 Alpha"
 
-        buildConfigField "String", "YOUTUBE_API_KEY",
-                "\"${youtubeApiKey}\""
+        buildConfigField "String", "YOUTUBE_API_KEY", "\"${youtubeApiKey}\""
     }
 
     buildFeatures {
@@ -25,13 +24,15 @@ android {
     }
 
     compileOptions {
-    coreLibraryDesugaringEnabled true
-    sourceCompatibility JavaVersion.VERSION_17
-    targetCompatibility JavaVersion.VERSION_17
+        coreLibraryDesugaringEnabled true
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
+}
 
 dependencies {
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
+
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0'
 
