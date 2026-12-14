@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.content.pm.ActivityInfo;
 import android.view.*;
 import android.widget.*;
@@ -25,17 +26,14 @@ public class PlayerActivity extends Activity {
     private ScrollView details;
 
     private TextView title, status, time, gesture;
-    private ProgressBar bufferSpinner;
     private SeekBar seek;
     private IconButton play;
+    private ProgressBar spinner;
 
     private boolean shorts;
     private boolean fullscreen;
     private boolean seeking;
     private boolean loaded;
-    private boolean buffering;
-    private boolean failed;
-    private boolean destroyed;
 
     private final Handler handler =
         new Handler(Looper.getMainLooper());
@@ -43,18 +41,16 @@ public class PlayerActivity extends Activity {
     private final Runnable hide = () -> {
 
         if (!seeking && overlay != null &&
-            !buffering && !failed &&
             engine != null &&
             engine.getPlayer().isPlaying()) {
 
-            overlay.animate().alpha(0f)
+            overlay.animate().cancel();
+
+            overlay.animate()
+                .alpha(0f)
                 .setDuration(220)
-                .withEndAction(() -> {
-                    if (!buffering && !seeking &&
-                        engine.getPlayer().isPlaying()) {
-                        overlay.setVisibility(View.GONE);
-                    }
-                })
+                .withEndAction(() ->
+                    overlay.setVisibility(View.GONE))
                 .start();
         }
     };
@@ -63,8 +59,6 @@ public class PlayerActivity extends Activity {
 
         @Override
         public void run() {
-
-            if (destroyed) return;
 
             updateProgress();
 
@@ -114,13 +108,6 @@ public class PlayerActivity extends Activity {
             id = uri.getPathSegments().get(1);
         }
 
-        if (id == null &&
-            "youtu.be".equals(uri.getHost()) &&
-            !uri.getPathSegments().isEmpty()) {
-
-            id = uri.getPathSegments().get(0);
-        }
-
         if (id == null ||
             !id.matches("[A-Za-z0-9_-]{11}")) {
 
@@ -129,15 +116,22 @@ public class PlayerActivity extends Activity {
         }
 
         if (shorts) {
+
             setRequestedOrientation(
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                ActivityInfo
+                    .SCREEN_ORIENTATION_PORTRAIT);
         }
 
         engine = new YouPlayer(this);
 
         buildInterface();
 
-        setBuffering(true, "Подключение…");
+        fullscreen = !shorts &&
+            getResources().getConfiguration()
+                .orientation ==
+                    Configuration.ORIENTATION_LANDSCAPE;
+
+        applyScreenMode();
 
         engine.getPlayer().addListener(
             new Player.Listener() {
@@ -146,9 +140,13 @@ public class PlayerActivity extends Activity {
             public void onIsPlayingChanged(
                 boolean playing) {
 
-                if (destroyed) return;
+                play.animation.animate(
+                    playing, play);
 
-                updatePlayIcon();
+                play.setContentDescription(
+                    playing
+                        ? "Пауза"
+                        : "Воспроизвести");
 
                 if (playing) {
                     scheduleHide();
@@ -158,51 +156,39 @@ public class PlayerActivity extends Activity {
             }
 
             @Override
-            public void onPlayWhenReadyChanged(
-                boolean ready, int reason) {
-
-                if (!destroyed) {
-                    updatePlayIcon();
-                }
-            }
-
-            @Override
             public void onPlaybackStateChanged(
                 int state) {
 
-                if (destroyed) return;
+                if (state == Player.STATE_BUFFERING) {
 
-                switch (state) {
+                    spinner.setVisibility(View.VISIBLE);
 
-                    case Player.STATE_BUFFERING:
+                    status.setText(
+                        loaded
+                            ? "Буферизация…"
+                            : "Загрузка…");
 
-                        setBuffering(true,
-                            loaded
-                                ? "Буферизация…"
-                                : "Загрузка видео…");
+                    showControls();
+                }
 
-                        break;
+                if (state == Player.STATE_READY) {
 
-                    case Player.STATE_READY:
+                    loaded = true;
 
-                        loaded = true;
-                        failed = false;
+                    spinner.setVisibility(View.GONE);
 
-                        setBuffering(false, "");
+                    status.setText("");
 
-                        updateProgress();
-                        scheduleHide();
+                    updateProgress();
 
-                        break;
+                    scheduleHide();
+                }
 
-                    case Player.STATE_ENDED:
+                if (state == Player.STATE_ENDED) {
 
-                        setBuffering(false, "");
+                    spinner.setVisibility(View.GONE);
 
-                        updatePlayIcon();
-                        showControls();
-
-                        break;
+                    showControls();
                 }
             }
 
@@ -210,13 +196,9 @@ public class PlayerActivity extends Activity {
             public void onPlayerError(
                 PlaybackException e) {
 
-                if (destroyed) return;
+                spinner.setVisibility(View.GONE);
 
-                failed = true;
-
-                setBuffering(false,
-                    "Ошибка воспроизведения\n"
-                    + e.getErrorCodeName());
+                status.setText(e.getErrorCodeName());
 
                 showControls();
             }
@@ -227,22 +209,18 @@ public class PlayerActivity extends Activity {
             @Override
             public void onReady(String name) {
 
-                if (destroyed) return;
-
                 title.setText(name);
 
-                setBuffering(true,
+                status.setText(
                     "Подготовка видео…");
             }
 
             @Override
             public void onError(String message) {
 
-                if (destroyed) return;
+                spinner.setVisibility(View.GONE);
 
-                failed = true;
-
-                setBuffering(false, message);
+                status.setText(message);
 
                 showControls();
             }
@@ -252,10 +230,8 @@ public class PlayerActivity extends Activity {
 
         handler.postDelayed(() -> {
 
-            if (!destroyed &&
-                !loaded &&
-                buffering &&
-                !failed) {
+            if (!loaded &&
+                spinner.getVisibility() == View.VISIBLE) {
 
                 status.setText(
                     "Видео долго загружается…");
@@ -266,61 +242,12 @@ public class PlayerActivity extends Activity {
         }, 30000);
     }
 
-    private void updatePlayIcon() {
-
-        if (engine == null || play == null)
-            return;
-
-        Player player = engine.getPlayer();
-
-        boolean playing =
-            player.getPlayWhenReady() &&
-            player.getPlaybackState()
-                != Player.STATE_ENDED;
-
-        play.animation.animate(playing, play);
-
-        play.setContentDescription(
-            playing ? "Пауза" : "Воспроизвести");
-    }
-
-    private void setBuffering(
-        boolean active, String message) {
-
-        buffering = active;
-
-        if (bufferSpinner != null) {
-
-            bufferSpinner.setVisibility(
-                active ? View.VISIBLE : View.GONE);
-        }
-
-        if (play != null) {
-
-            play.setVisibility(
-                active ? View.INVISIBLE : View.VISIBLE);
-        }
-
-        if (status != null) {
-            status.setText(message);
-        }
-
-        if (active) {
-
-            handler.removeCallbacks(hide);
-            showControls();
-
-        } else {
-
-            updatePlayIcon();
-            scheduleHide();
-        }
-    }
-
     private int dp(float n) {
 
-        return (int)(n * getResources()
-            .getDisplayMetrics().density + 0.5f);
+        return (int)(n *
+            getResources()
+                .getDisplayMetrics().density
+            + 0.5f);
     }
 
     private TextView text(String value, int size) {
@@ -337,13 +264,16 @@ public class PlayerActivity extends Activity {
         return t;
     }
 
-    private GradientDrawable buttonBackground() {
+    private GradientDrawable glass() {
 
         GradientDrawable bg =
             new GradientDrawable();
 
-        bg.setColor(0x66000000);
-        bg.setCornerRadius(dp(40));
+        bg.setColor(0x55333333);
+
+        bg.setCornerRadius(dp(22));
+
+        bg.setStroke(dp(1), 0x55FFFFFF);
 
         return bg;
     }
@@ -385,19 +315,17 @@ public class PlayerActivity extends Activity {
 
         playerView.setUseController(false);
 
-        playerView.setPlayer(
-            engine.getPlayer());
-
-        playerView.setKeepContentOnPlayerReset(
-            true);
+        playerView.setPlayer(engine.getPlayer());
 
         video.addView(playerView,
-            new FrameLayout.LayoutParams(-1, -1));
+            new FrameLayout.LayoutParams(
+                -1, -1));
 
         View touch = new View(this);
 
         video.addView(touch,
-            new FrameLayout.LayoutParams(-1, -1));
+            new FrameLayout.LayoutParams(
+                -1, -1));
 
         GestureDetector detector =
             new GestureDetector(this,
@@ -417,11 +345,10 @@ public class PlayerActivity extends Activity {
                     MotionEvent e) {
 
                     if (overlay.getVisibility()
-                        == View.VISIBLE &&
-                        !buffering && !failed &&
-                        engine.getPlayer().isPlaying()) {
+                        == View.VISIBLE) {
 
                         handler.removeCallbacks(hide);
+
                         hide.run();
 
                     } else {
@@ -437,6 +364,7 @@ public class PlayerActivity extends Activity {
                     MotionEvent e) {
 
                     float x = e.getX();
+
                     float w = video.getWidth();
 
                     if (x < w * 0.4f) {
@@ -455,7 +383,7 @@ public class PlayerActivity extends Activity {
 
                     } else {
 
-                        togglePlayback();
+                        engine.toggle();
                     }
 
                     return true;
@@ -467,11 +395,11 @@ public class PlayerActivity extends Activity {
 
         overlay = new FrameLayout(this);
 
-        overlay.setBackgroundColor(
-            0x22000000);
+        overlay.setBackgroundColor(0x22000000);
 
         video.addView(overlay,
-            new FrameLayout.LayoutParams(-1, -1));
+            new FrameLayout.LayoutParams(
+                -1, -1));
 
         overlay.setOnTouchListener(
             (v, e) -> detector.onTouchEvent(e));
@@ -481,10 +409,14 @@ public class PlayerActivity extends Activity {
 
         back.setOnClickListener(v -> {
 
-            if (fullscreen && !shorts)
+            if (fullscreen && !shorts) {
+
                 toggleFullscreen();
 
-            else finish();
+            } else {
+
+                finish();
+            }
         });
 
         place(back, 40,
@@ -532,14 +464,16 @@ public class PlayerActivity extends Activity {
                 .scaleY(0.88f)
                 .setDuration(90)
                 .withEndAction(() ->
+
                     play.animate()
                         .scaleX(1f)
                         .scaleY(1f)
                         .setDuration(150)
                         .start())
+
                 .start();
 
-            togglePlayback();
+            engine.toggle();
 
             scheduleHide();
         });
@@ -548,21 +482,21 @@ public class PlayerActivity extends Activity {
             Gravity.CENTER,
             0, 0, 0, 0);
 
-        // YOU BUFFER 2.0
+        spinner = new ProgressBar(this);
 
-        bufferSpinner = new ProgressBar(this);
-
-        bufferSpinner.setIndeterminate(true);
-
-        bufferSpinner.setIndeterminateTintList(
+        spinner.setIndeterminateTintList(
             ColorStateList.valueOf(
                 theme.getAccent()));
 
-        bufferSpinner.setVisibility(View.GONE);
+        FrameLayout.LayoutParams spinnerParams =
+            new FrameLayout.LayoutParams(
+                dp(30), dp(30),
+                Gravity.CENTER);
 
-        place(bufferSpinner, 48,
-            Gravity.CENTER,
-            0, 0, 0, 0);
+        spinnerParams.topMargin = dp(105);
+
+        overlay.addView(
+            spinner, spinnerParams);
 
         LinearLayout bottom =
             new LinearLayout(this);
@@ -571,7 +505,7 @@ public class PlayerActivity extends Activity {
             LinearLayout.VERTICAL);
 
         bottom.setPadding(
-            dp(10), 0, dp(10), 0);
+            dp(12), 0, dp(12), dp(4));
 
         overlay.addView(bottom,
             new FrameLayout.LayoutParams(
@@ -618,67 +552,74 @@ public class PlayerActivity extends Activity {
             ColorStateList.valueOf(
                 theme.getAccent()));
 
-        // Загруженная часть видео
-
         seek.setSecondaryProgressTintList(
             ColorStateList.valueOf(
-                0xFF909090));
+                0xFFAAAAAA));
 
         seek.setProgressBackgroundTintList(
             ColorStateList.valueOf(
-                0xFF404040));
+                0xFF444444));
 
         bottom.addView(seek,
             new LinearLayout.LayoutParams(
-                -1, dp(30)));
+                -1, dp(32)));
 
         seek.setOnSeekBarChangeListener(
+
             new SeekBar.OnSeekBarChangeListener() {
 
-            @Override
-            public void onStartTrackingTouch(
-                SeekBar bar) {
+                @Override
+                public void onStartTrackingTouch(
+                    SeekBar bar) {
 
-                seeking = true;
+                    seeking = true;
 
-                handler.removeCallbacks(hide);
-            }
-
-            @Override
-            public void onProgressChanged(
-                SeekBar bar,
-                int value,
-                boolean user) {
-
-                long duration = engine.getPlayer()
-                    .getDuration();
-
-                if (user && duration > 0) {
-
-                    time.setText(
-                        format(duration * value / 1000)
-                        + " / " + format(duration));
-                }
-            }
-
-            @Override
-            public void onStopTrackingTouch(
-                SeekBar bar) {
-
-                long duration = engine.getPlayer()
-                    .getDuration();
-
-                if (duration > 0) {
-
-                    engine.seek(duration *
-                        bar.getProgress() / 1000);
+                    handler.removeCallbacks(hide);
                 }
 
-                seeking = false;
+                @Override
+                public void onProgressChanged(
+                    SeekBar bar,
+                    int value,
+                    boolean user) {
 
-                scheduleHide();
-            }
-        });
+                    long duration =
+                        engine.getPlayer()
+                            .getDuration();
+
+                    if (user && duration > 0) {
+
+                        time.setText(
+                            format(
+                                duration * value / 1000)
+
+                            + " / " +
+
+                            format(duration));
+                    }
+                }
+
+                @Override
+                public void onStopTrackingTouch(
+                    SeekBar bar) {
+
+                    long duration =
+                        engine.getPlayer()
+                            .getDuration();
+
+                    if (duration > 0) {
+
+                        engine.seek(
+                            duration *
+                            bar.getProgress()
+                            / 1000);
+                    }
+
+                    seeking = false;
+
+                    scheduleHide();
+                }
+            });
 
         status = text("Подключение…", 13);
 
@@ -703,8 +644,7 @@ public class PlayerActivity extends Activity {
 
         gesture.setGravity(Gravity.CENTER);
 
-        gesture.setBackground(
-            buttonBackground());
+        gesture.setBackground(glass());
 
         gesture.setVisibility(View.GONE);
 
@@ -721,9 +661,11 @@ public class PlayerActivity extends Activity {
             LinearLayout.VERTICAL);
 
         content.setPadding(
-            dp(16), dp(14), dp(16), dp(24));
+            dp(16), dp(14),
+            dp(16), dp(24));
 
-        title = text("Загрузка видео…", 21);
+        title = text(
+            "Загрузка видео…", 21);
 
         title.setTypeface(Typeface.create(
             "sans-serif-medium",
@@ -764,7 +706,8 @@ public class PlayerActivity extends Activity {
             title.setTextColor(Color.WHITE);
 
             title.setPadding(
-                dp(16), dp(8), dp(16), dp(8));
+                dp(16), dp(8),
+                dp(16), dp(8));
 
             FrameLayout.LayoutParams tp =
                 new FrameLayout.LayoutParams(
@@ -776,25 +719,6 @@ public class PlayerActivity extends Activity {
 
             engine.getPlayer().setRepeatMode(
                 Player.REPEAT_MODE_ONE);
-        }
-    }
-
-    private void togglePlayback() {
-
-        if (engine == null || failed)
-            return;
-
-        Player player = engine.getPlayer();
-
-        if (player.getPlaybackState()
-            == Player.STATE_ENDED) {
-
-            engine.seek(0);
-            engine.play();
-
-        } else {
-
-            engine.toggle();
         }
     }
 
@@ -814,8 +738,7 @@ public class PlayerActivity extends Activity {
 
     private void showControls() {
 
-        if (overlay == null || destroyed)
-            return;
+        if (overlay == null) return;
 
         overlay.animate().cancel();
 
@@ -833,10 +756,7 @@ public class PlayerActivity extends Activity {
 
         handler.removeCallbacks(hide);
 
-        if (!destroyed &&
-            !buffering &&
-            !seeking &&
-            !failed &&
+        if (!seeking &&
             engine != null &&
             engine.getPlayer().isPlaying()) {
 
@@ -852,6 +772,7 @@ public class PlayerActivity extends Activity {
                 dp(100), dp(70),
 
                 Gravity.CENTER_VERTICAL |
+
                 (right
                     ? Gravity.RIGHT
                     : Gravity.LEFT));
@@ -872,39 +793,44 @@ public class PlayerActivity extends Activity {
         gesture.animate()
             .alpha(0f)
             .setStartDelay(350)
-                        .setDuration(250)
+            .setDuration(250)
             .withEndAction(() ->
-                gesture.setVisibility(View.GONE))
+
+                gesture.setVisibility(
+                    View.GONE))
+
             .start();
     }
 
-    // YOU BUFFER PROGRESS
+    // YOU BUFFER
 
     private void updateProgress() {
 
         if (engine == null ||
-            seek == null ||
-            destroyed) return;
+            seek == null) return;
 
-        Player player = engine.getPlayer();
-
-        long duration = player.getDuration();
+        long duration =
+            engine.getPlayer().getDuration();
 
         long position =
-            player.getCurrentPosition();
+            engine.getPlayer()
+                .getCurrentPosition();
 
         long buffered =
-            player.getBufferedPosition();
+            engine.getPlayer()
+                .getBufferedPosition();
 
         if (duration > 0) {
 
-            int progress = (int)Math.max(
-                0, Math.min(1000,
-                    position * 1000.0 / duration));
+            int progress = (int)Math.min(
+                1000,
+                Math.max(
+                    0, position * 1000 / duration));
 
-            int bufferProgress = (int)Math.max(
-                0, Math.min(1000,
-                    buffered * 1000.0 / duration));
+            int bufferProgress = (int)Math.min(
+                1000,
+                Math.max(
+                    0, buffered * 1000 / duration));
 
             seek.setSecondaryProgress(
                 bufferProgress);
@@ -915,16 +841,8 @@ public class PlayerActivity extends Activity {
 
                 time.setText(
                     format(position)
-                    + " / "
-                    + format(duration));
-            }
-
-        } else {
-
-            seek.setSecondaryProgress(0);
-
-            if (!seeking) {
-                seek.setProgress(0);
+                    + " / " +
+                    format(duration));
             }
         }
     }
@@ -959,7 +877,7 @@ public class PlayerActivity extends Activity {
 
         handler.removeCallbacks(hide);
 
-        String[] labels = {
+                String[] labels = {
             "0.5x", "0.75x", "1x",
             "1.25x", "1.5x", "2x"
         };
@@ -971,19 +889,34 @@ public class PlayerActivity extends Activity {
 
         AlertDialog dialog =
             new AlertDialog.Builder(this)
-
-            .setTitle(
-                "Скорость воспроизведения")
-
-            .setItems(labels,
-                (d, i) -> engine.speed(values[i]))
-
-            .create();
+                .setTitle("Скорость воспроизведения")
+                .setItems(labels,
+                    (d, i) -> engine.speed(values[i]))
+                .create();
 
         dialog.setOnDismissListener(
             d -> scheduleHide());
 
         dialog.show();
+    }
+
+    // YOU ROTATION
+
+    @Override
+    public void onConfigurationChanged(
+        Configuration config) {
+
+        super.onConfigurationChanged(config);
+
+        if (engine == null ||
+            video == null || shorts) {
+            return;
+        }
+
+        fullscreen = config.orientation ==
+            Configuration.ORIENTATION_LANDSCAPE;
+
+        applyScreenMode();
     }
 
     private void toggleFullscreen() {
@@ -992,13 +925,31 @@ public class PlayerActivity extends Activity {
 
         fullscreen = !fullscreen;
 
-        if (fullscreen) {
+        applyScreenMode();
+    }
+
+    private void applyScreenMode() {
+
+        if (video == null ||
+            details == null) return;
+
+        handler.removeCallbacks(hide);
+
+        if (shorts) {
 
             details.setVisibility(View.GONE);
 
             video.setLayoutParams(
                 new LinearLayout.LayoutParams(
-                    -1, -1));
+                    -1, 0, 1));
+
+        } else if (fullscreen) {
+
+            details.setVisibility(View.GONE);
+
+            video.setLayoutParams(
+                new LinearLayout.LayoutParams(
+                    -1, 0, 1));
 
             getWindow().getDecorView()
                 .setSystemUiVisibility(
@@ -1021,8 +972,28 @@ public class PlayerActivity extends Activity {
                 .setSystemUiVisibility(0);
         }
 
-        showControls();
+        if (overlay != null) {
+
+            overlay.animate().cancel();
+            overlay.setAlpha(1f);
+            overlay.setVisibility(View.VISIBLE);
+            overlay.requestLayout();
+        }
+
+        if (seek != null) {
+
+            seek.setVisibility(View.VISIBLE);
+            seek.requestLayout();
+        }
+
+        video.requestLayout();
+        root.requestLayout();
+
+        updateProgress();
+        scheduleHide();
     }
+
+    // YOU ICONS
 
     private class IconButton extends View {
 
@@ -1040,9 +1011,7 @@ public class PlayerActivity extends Activity {
 
             this.type = type;
 
-            setBackground(
-                buttonBackground());
-
+            setBackground(glass());
             setClickable(true);
             setFocusable(true);
             setContentDescription(type);
@@ -1054,8 +1023,7 @@ public class PlayerActivity extends Activity {
             super.onDraw(c);
 
             float size = Math.min(
-                getWidth(),
-                getHeight()) * 0.55f;
+                getWidth(), getHeight()) * 0.55f;
 
             if ("play".equals(type)) {
 
@@ -1074,53 +1042,33 @@ public class PlayerActivity extends Activity {
                 (getWidth() - size) / 2,
                 (getHeight() - size) / 2);
 
-            c.scale(
-                size / 24f,
-                size / 24f);
+            c.scale(size / 24f, size / 24f);
 
             paint.setColor(Color.WHITE);
-
             paint.setStrokeWidth(1.8f);
-
-            paint.setStrokeCap(
-                Paint.Cap.ROUND);
-
-            paint.setStrokeJoin(
-                Paint.Join.ROUND);
-
-            paint.setStyle(
-                Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStyle(Paint.Style.STROKE);
 
             switch (type) {
 
                 case "back":
 
-                    c.drawLine(
-                        15, 5, 8, 12, paint);
-
-                    c.drawLine(
-                        8, 12, 15, 19, paint);
+                    c.drawLine(15, 5, 8, 12, paint);
+                    c.drawLine(8, 12, 15, 19, paint);
 
                     break;
 
                 case "settings":
 
-                    c.drawCircle(
-                        12, 12, 7, paint);
-
-                    c.drawCircle(
-                        12, 12, 3, paint);
+                    c.drawCircle(12, 12, 7, paint);
+                    c.drawCircle(12, 12, 3, paint);
 
                     for (int i = 0; i < 8; i++) {
 
                         c.save();
-
-                        c.rotate(
-                            i * 45, 12, 12);
-
-                        c.drawLine(
-                            12, 2, 12, 5, paint);
-
+                        c.rotate(i * 45, 12, 12);
+                        c.drawLine(12, 2, 12, 5, paint);
                         c.restore();
                     }
 
@@ -1140,8 +1088,7 @@ public class PlayerActivity extends Activity {
 
                     c.drawPath(speaker, paint);
 
-                    if (engine.getPlayer()
-                        .getVolume() > 0) {
+                    if (engine.getPlayer().getVolume() > 0) {
 
                         c.drawArc(
                             9, 6, 21, 18,
@@ -1149,11 +1096,8 @@ public class PlayerActivity extends Activity {
 
                     } else {
 
-                        c.drawLine(
-                            16, 9, 21, 15, paint);
-
-                        c.drawLine(
-                            21, 9, 16, 15, paint);
+                        c.drawLine(16, 9, 21, 15, paint);
+                        c.drawLine(21, 9, 16, 15, paint);
                     }
 
                     break;
@@ -1182,10 +1126,14 @@ public class PlayerActivity extends Activity {
     @Override
     public void onBackPressed() {
 
-        if (fullscreen)
+        if (fullscreen && !shorts) {
+
             toggleFullscreen();
 
-        else super.onBackPressed();
+        } else {
+
+            super.onBackPressed();
+        }
     }
 
     @Override
@@ -1193,31 +1141,27 @@ public class PlayerActivity extends Activity {
 
         super.onPause();
 
-        if (engine != null)
+        if (engine != null) {
             engine.pause();
+        }
     }
 
     @Override
     protected void onDestroy() {
 
-        destroyed = true;
-
         handler.removeCallbacksAndMessages(null);
 
-        if (overlay != null)
+        if (overlay != null) {
             overlay.animate().cancel();
+        }
 
-        if (gesture != null)
-            gesture.animate().cancel();
-
-        if (play != null)
-            play.animate().cancel();
-
-        if (playerView != null)
+        if (playerView != null) {
             playerView.setPlayer(null);
+        }
 
-        if (engine != null)
+        if (engine != null) {
             engine.release();
+        }
 
         super.onDestroy();
     }
@@ -1233,13 +1177,9 @@ public class PlayerActivity extends Activity {
             android.util.Log.getStackTraceString(e));
 
         report.setTextColor(Color.WHITE);
-
         report.setBackgroundColor(0xFF101010);
-
         report.setTextIsSelectable(true);
-
         report.setTextSize(13);
-
         report.setPadding(24, 40, 24, 24);
 
         ScrollView scroll = new ScrollView(this);
@@ -1248,4 +1188,4 @@ public class PlayerActivity extends Activity {
 
         setContentView(scroll);
     }
-            }
+}
