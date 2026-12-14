@@ -18,8 +18,9 @@ android:roundIcon="@drawable/you_launcher"
             android:exported="false"/>
 
         <activity
-            android:name=".PlayerActivity"
-            android:exported="false"/>
+    android:name=".PlayerActivity"
+    android:exported="false"
+    android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name=".MainActivity"
