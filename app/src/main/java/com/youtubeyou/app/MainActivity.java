@@ -54,7 +54,19 @@ public class MainActivity extends Activity {
 
     @Override
     public void onCreate(Bundle state) {
-        super.onCreate(state);
+        super.onCreate(state);String crash = getSharedPreferences("you_debug", 0)
+    .getString("crash", "");
+
+if (!crash.isEmpty()) {
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("You Debug 2.0")
+        .setMessage(crash)
+        .setPositiveButton("OK", null)
+        .show();
+
+    getSharedPreferences("you_debug", 0)
+        .edit().remove("crash").apply();
+}
         theme = new ThemeManager(this);
         showHome();
     }
