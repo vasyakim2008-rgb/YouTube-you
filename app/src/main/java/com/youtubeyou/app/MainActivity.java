@@ -391,7 +391,7 @@ public class MainActivity extends Activity {
         ImageView logo = new ImageView(this);
 
         logo.setImageResource(R.drawable.you_logo);
-
+logo.setColorFilter(theme.getAccent());
         logo.setScaleType(
                 ImageView.ScaleType.FIT_CENTER);
 
