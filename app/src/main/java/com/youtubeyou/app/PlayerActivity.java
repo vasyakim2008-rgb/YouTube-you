@@ -124,7 +124,11 @@ private float shortsStartY;
                 ActivityInfo
                     .SCREEN_ORIENTATION_PORTRAIT);
         }
+shortsIds = getIntent()
+        .getStringArrayListExtra("shorts_ids");
 
+shortsIndex = getIntent()
+        .getIntExtra("shorts_index", 0);
         engine = new YouPlayer(this);
 
         buildInterface();
