@@ -920,10 +920,34 @@ logo.setColorFilter(theme.getAccent());
 
         params.setMargins(0, 0, dp(10), dp(12));
         card.setLayoutParams(params);
+private void openShortsPlayer(String id) {
 
-        card.setOnClickListener(v ->
-                openPlayer("https://m.youtube.com/shorts/"
-                        + Uri.encode(video.id)));
+    java.util.ArrayList<String> ids =
+            new java.util.ArrayList<>();
+
+    if (shorts != null) {
+        for (YouTubeApi.Video item : shorts.videos) {
+            ids.add(item.id);
+        }
+    }
+
+    if (!ids.contains(id)) {
+        ids.add(id);
+    }
+
+    Intent intent = new Intent(
+            this, PlayerActivity.class);
+
+    intent.putExtra("url",
+            "https://m.youtube.com/shorts/" + id);
+
+    intent.putExtra("shorts", true);
+    intent.putStringArrayListExtra("shorts_ids", ids);
+    intent.putExtra("shorts_index", ids.indexOf(id));
+
+    startActivity(intent);
+    }
+        card.setOnClickListener(v -> openShortsPlayer(video.id));
 
         return card;
     }
