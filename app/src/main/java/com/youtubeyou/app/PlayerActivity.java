@@ -34,7 +34,10 @@ public class PlayerActivity extends Activity {
     private boolean fullscreen;
     private boolean seeking;
     private boolean loaded;
-
+private java.util.ArrayList<String> shortsIds;
+private int shortsIndex;
+private float shortsStartX;
+private float shortsStartY;
     private final Handler handler =
         new Handler(Looper.getMainLooper());
 
@@ -1194,4 +1197,71 @@ public class PlayerActivity extends Activity {
 
         setContentView(scroll);
     }
+@Override
+public boolean dispatchTouchEvent(MotionEvent event) {
+
+    if (shorts && shortsIds != null) {
+
+        if (event.getAction() == MotionEvent.ACTION_DOWN) {
+            shortsStartX = event.getX();
+            shortsStartY = event.getY();
+        }
+
+        if (event.getAction() == MotionEvent.ACTION_UP) {
+
+            float dx = event.getX() - shortsStartX;
+            float dy = event.getY() - shortsStartY;
+
+            if (Math.abs(dy) > dp(80)
+                    && Math.abs(dy) > Math.abs(dx) * 1.5f) {
+
+                MotionEvent cancel = MotionEvent.obtain(event);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
+
+                switchShorts(dy < 0 ? 1 : -1);
+
+                return true;
+            }
+        }
+    }
+
+    return super.dispatchTouchEvent(event);
 }
+
+private void switchShorts(int direction) {
+
+    if (engine == null || shortsIds == null) return;
+
+    int next = shortsIndex + direction;
+
+    if (next < 0 || next >= shortsIds.size()) {
+        return;
+    }
+
+    shortsIndex = next;
+
+    loaded = false;
+
+    engine.load(shortsIds.get(shortsIndex),
+            new YouPlayer.Listener() {
+
+        @Override
+        public void onReady(String name) {
+
+            loaded = true;
+            title.setText(name);
+        }
+
+        @Override
+        public void onError(String message) {
+
+            Toast.makeText(
+                    PlayerActivity.this,
+                    message,
+                    Toast.LENGTH_SHORT
+            ).show();
+        }
+    });
+}}
