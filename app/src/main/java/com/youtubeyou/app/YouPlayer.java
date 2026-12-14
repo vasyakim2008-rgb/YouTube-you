@@ -1,40 +1,38 @@
 package com.youtubeyou.app;
 
 import android.content.Context;
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.source.*;
+import androidx.media3.datasource.DefaultHttpDataSource;
 
 import com.youtubeyou.app.network.YouDownloader;
 
 import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.ServiceList;
-import org.schabi.newpipe.extractor.stream.StreamInfo;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.extractor.stream.*;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.*;
 
 public class YouPlayer {
 
     private final ExoPlayer player;
 
     private final ExecutorService executor =
-            Executors.newSingleThreadExecutor();
+        Executors.newSingleThreadExecutor();
 
     private final Handler main =
-            new Handler(Looper.getMainLooper());
+        new Handler(Looper.getMainLooper());
 
     private volatile boolean released = false;
-    private int generation = 0;
+    private volatile int generation = 0;
 
     public interface Listener {
-
         void onReady(String title);
-
         void onError(String message);
     }
 
@@ -42,12 +40,36 @@ public class YouPlayer {
 
         NewPipe.init(new YouDownloader());
 
-        player = new ExoPlayer.Builder(context)
+        DefaultLoadControl buffer =
+            new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    15000, 50000, 1500, 3000)
                 .build();
+
+        player = new ExoPlayer.Builder(context)
+            .setLoadControl(buffer)
+            .build();
     }
 
     public ExoPlayer getPlayer() {
         return player;
+    }
+
+    private MediaSource source(String url) {
+
+        DefaultHttpDataSource.Factory factory =
+            new DefaultHttpDataSource.Factory()
+                .setConnectTimeoutMs(15000)
+                .setReadTimeoutMs(25000)
+                .setUserAgent("YouTubeYou/0.8");
+
+        return new ProgressiveMediaSource.Factory(factory)
+            .createMediaSource(MediaItem.fromUri(url));
+    }
+
+    private boolean valid(String url) {
+        return url != null &&
+            url.startsWith("https://");
     }
 
     public void load(String videoId, Listener listener) {
@@ -57,75 +79,104 @@ public class YouPlayer {
         int requestId = ++generation;
 
         player.stop();
+        player.clearMediaItems();
 
         executor.execute(() -> {
 
             try {
 
-                String url =
-                        "https://www.youtube.com/watch?v="
-                        + videoId;
-
                 StreamInfo info = StreamInfo.getInfo(
-                        ServiceList.YouTube, url);
+                    ServiceList.YouTube,
+                    "https://www.youtube.com/watch?v="
+                        + videoId);
 
-                VideoStream selected = null;
+                VideoStream video = null;
+                AudioStream audio = null;
 
-                for (VideoStream stream
-                        : info.getVideoStreams()) {
+                for (VideoStream stream :
+                        info.getVideoStreams()) {
 
-                    if (!stream.isUrl()) continue;
+                    if (stream.isUrl() &&
+                        valid(stream.getContent())) {
 
-                    if (selected == null) {
-                        selected = stream;
-                    }
+                        video = stream;
 
-                    if ("720p".equals(
-                            stream.getResolution())) {
-
-                        selected = stream;
-                        break;
+                        if ("720p".equals(
+                            stream.getResolution())) break;
                     }
                 }
 
-                if (selected == null) {
-                    throw new Exception(
-                            "Видеопоток недоступен");
+                MediaSource media;
+
+                if (video != null) {
+
+                    media = source(video.getContent());
+
+                } else {
+
+                    for (VideoStream stream :
+                            info.getVideoOnlyStreams()) {
+
+                        if (stream.isUrl() &&
+                            valid(stream.getContent())) {
+
+                            video = stream;
+
+                            if ("720p".equals(
+                                stream.getResolution())) break;
+                        }
+                    }
+
+                    for (AudioStream stream :
+                            info.getAudioStreams()) {
+
+                        if (stream.isUrl() &&
+                            valid(stream.getContent())) {
+
+                            audio = stream;
+                            break;
+                        }
+                    }
+
+                    if (video == null || audio == null) {
+
+                        throw new Exception(
+                            "You Connect: нет подходящих потоков"
+                            + "\nОбычные: "
+                            + info.getVideoStreams().size()
+                            + "\nВидео: "
+                            + info.getVideoOnlyStreams().size()
+                            + "\nАудио: "
+                            + info.getAudioStreams().size());
+                    }
+
+                    media = new MergingMediaSource(
+                        source(video.getContent()),
+                        source(audio.getContent()));
                 }
-
-                String streamUrl = selected.getContent();
-
-                String title = info.getName();
 
                 main.post(() -> {
 
-                    if (released
-                            || requestId != generation) {
-                        return;
-                    }
+                    if (released ||
+                        requestId != generation) return;
 
-                    MediaItem item = MediaItem.fromUri(
-                            Uri.parse(streamUrl));
+                    listener.onReady(info.getName());
 
-                    player.setMediaItem(item);
+                    player.setMediaSource(media);
                     player.prepare();
                     player.play();
-
-                    listener.onReady(title);
                 });
 
-            } catch (Exception e) {
+            } catch (Exception | LinkageError e) {
 
                 main.post(() -> {
 
-                    if (!released
-                            && requestId == generation) {
+                    if (released ||
+                        requestId != generation) return;
 
-                        listener.onError(
-                                e.getMessage() != null
-                                ? e.getMessage()
-                                : "Ошибка загрузки видео");
-                    }
+                    listener.onError(
+                        e.getClass().getSimpleName()
+                        + "\n" + e.getMessage());
                 });
             }
         });
@@ -140,12 +191,8 @@ public class YouPlayer {
     }
 
     public void toggle() {
-
-        if (player.isPlaying()) {
-            player.pause();
-        } else {
-            player.play();
-        }
+        if (player.getPlayWhenReady()) pause();
+        else play();
     }
 
     public void seek(long position) {
@@ -160,18 +207,19 @@ public class YouPlayer {
         seek(player.getCurrentPosition() - 10000);
     }
 
-    public void speed(float value) {
-        player.setPlaybackSpeed(value);
+    public void speed(float speed) {
+        player.setPlaybackSpeed(speed);
     }
 
     public void release() {
 
+        if (released) return;
+
         released = true;
         generation++;
 
-        executor.shutdownNow();
         main.removeCallbacksAndMessages(null);
-
+        executor.shutdownNow();
         player.release();
     }
 }
