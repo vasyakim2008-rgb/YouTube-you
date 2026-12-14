@@ -109,10 +109,15 @@ public class MainActivity extends Activity {
         view.setTextSize(size);
         view.setTextColor(theme.getText());
 
-        view.setTypeface(Typeface.create(
-                medium ? "sans-serif-medium" : "sans-serif",
-                Typeface.NORMAL));
-
+        try {
+    view.setTypeface(Typeface.createFromFile(
+        medium
+            ? "/system/fonts/Roboto-Medium.ttf"
+            : "/system/fonts/Roboto-Regular.ttf"));
+} catch (Exception e) {
+    view.setTypeface(Typeface.create(
+        "sans-serif", Typeface.NORMAL));
+        }
         view.setIncludeFontPadding(false);
 
         return view;
@@ -400,8 +405,12 @@ public class MainActivity extends Activity {
 
         TextView title = text("YouTube You", 21, true);
 
-        title.setTypeface(Typeface.create(
-                "sans-serif", Typeface.BOLD));
+        try {
+    title.setTypeface(Typeface.createFromFile(
+        "/system/fonts/Roboto-Bold.ttf"));
+} catch (Exception e) {
+    title.setTypeface(Typeface.DEFAULT_BOLD);
+        }
 
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setSingleLine(true);
@@ -983,64 +992,76 @@ public class MainActivity extends Activity {
 
     // SEARCH
 
-    private void showSearch() {
-        EditText input = new EditText(this);
+    
+private void showSearch() {
 
-        input.setSingleLine(true);
-        input.setHint("Поиск видео");
-        input.setTextColor(theme.getText());
-        input.setHintTextColor(theme.getSecondary());
-        input.setText(currentQuery);
-        input.setPadding(dp(16), dp(12), dp(16), dp(12));
+    beginScreen();
 
-        input.setImeOptions(
-                android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+    LinearLayout header = (LinearLayout) root.getChildAt(0);
+    header.removeAllViews();
 
-        LinearLayout container = vertical();
-        container.setPadding(dp(16), dp(8), dp(16), dp(8));
+    TextView back = action("←", this::showHome);
+    back.setTextSize(25);
+    header.addView(back);
 
-        input.setBackground(surface(theme.getSurface(), 12));
-        container.addView(input);
+    EditText input = new EditText(this);
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Поиск YouTube")
-                .setView(container)
-                .setNegativeButton("Отмена", null)
-                .setPositiveButton("Найти", (d, which) -> {
-                    String query = input.getText().toString().trim();
+    input.setSingleLine(true);
+    input.setHint("Поиск YouTube");
+    input.setText(currentQuery);
+    input.setTextSize(16);
+    input.setTextColor(theme.getText());
+    input.setHintTextColor(theme.getSecondary());
 
-                    if (!query.isEmpty()) {
-                        loadSearch(query);
-                    }
-                })
-                .create();
+    input.setPadding(dp(16), 0, dp(12), 0);
+    input.setBackground(surface(theme.getSurface(), 24));
 
-        input.setOnEditorActionListener((v, id, event) -> {
-            if (id == android.view.inputmethod.EditorInfo
-                    .IME_ACTION_SEARCH) {
+    input.setImeOptions(
+        android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
 
-                String query = input.getText().toString().trim();
+    header.addView(input,
+        new LinearLayout.LayoutParams(0, dp(44), 1));
 
-                if (!query.isEmpty()) {
-                    dialog.dismiss();
-                    loadSearch(query);
-                }
+    Runnable search = () -> {
 
-                return true;
-            }
+        String query = input.getText().toString().trim();
 
-            return false;
-        });
+        if (query.isEmpty()) return;
 
-        input.requestFocus();
-        dialog.show();
+        android.view.inputmethod.InputMethodManager keyboard =
+            (android.view.inputmethod.InputMethodManager)
+            getSystemService(INPUT_METHOD_SERVICE);
 
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(
-                    WindowManager.LayoutParams
-                            .SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        keyboard.hideSoftInputFromWindow(
+            input.getWindowToken(), 0);
+
+        loadSearch(query);
+    };
+
+    header.addView(iconButton("search", search));
+
+    input.setOnEditorActionListener((v, id, event) -> {
+        if (id == android.view.inputmethod.EditorInfo
+                .IME_ACTION_SEARCH) {
+            search.run();
+            return true;
         }
-    }
+        return false;
+    });
+
+    input.requestFocus();
+
+    input.postDelayed(() -> {
+        android.view.inputmethod.InputMethodManager keyboard =
+            (android.view.inputmethod.InputMethodManager)
+            getSystemService(INPUT_METHOD_SERVICE);
+
+        keyboard.showSoftInput(input,
+            android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+    }, 200);
+}
+
+
 
     private void loadSearch(String query) {
         currentTab = "search";
@@ -1069,24 +1090,116 @@ public class MainActivity extends Activity {
             }
         });
     }
+private String compactCount(String value) {
+    try {
+        long n = Long.parseLong(value);
 
-    private void renderSearch() {
-        feed.removeAllViews();
-        categories();
-
-        if (searchResults == null) return;
-
-        if (searchResults.videos.isEmpty()) {
-            status("Ничего не найдено");
+        if (n >= 1000000) {
+            return String.format(Locale.US,
+                "%.1f млн", n / 1000000.0);
         }
 
-        for (YouTubeApi.Video video : searchResults.videos) {
-            addVideo(video);
+        if (n >= 1000) {
+            return String.format(Locale.US,
+                "%.1f тыс.", n / 1000.0);
         }
 
-        nextPage = searchResults.nextPageToken;
-        addMore();
+        return String.valueOf(n);
+
+    } catch (Exception e) {
+        return "—";
     }
+}
+
+private void addChannel(YouTubeApi.Channel channel) {
+
+    LinearLayout card = vertical();
+    card.setPadding(dp(12), dp(18), dp(12), dp(18));
+
+    LinearLayout row = new LinearLayout(this);
+    row.setGravity(Gravity.CENTER_VERTICAL);
+
+    ImageView avatar = new ImageView(this);
+    avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    avatar.setBackground(surface(theme.getSurface(), 100));
+    avatar.setClipToOutline(true);
+
+    row.addView(avatar,
+        new LinearLayout.LayoutParams(dp(88), dp(88)));
+
+    loadImage(channel.avatar, avatar);
+
+    LinearLayout info = vertical();
+    info.setPadding(dp(16), 0, 0, 0);
+
+    TextView name = text(channel.title, 22, true);
+    info.addView(name);
+
+    if (!channel.username.isEmpty()) {
+        TextView username = text(channel.username, 13, false);
+        username.setTextColor(theme.getSecondary());
+        info.addView(username);
+    }
+
+    String subscribers = channel.hiddenSubscribers
+        ? "Подписчики скрыты"
+        : compactCount(channel.subscribers) + " подписчиков";
+
+    TextView count = text(subscribers, 13, false);
+    count.setTextColor(theme.getSecondary());
+    count.setPadding(0, dp(5), 0, 0);
+    info.addView(count);
+
+    TextView videos = text(
+        compactCount(channel.videoCount) + " видео", 13, false);
+
+    videos.setTextColor(theme.getSecondary());
+    info.addView(videos);
+
+    row.addView(info,
+        new LinearLayout.LayoutParams(0, -2, 1));
+
+    card.addView(row);
+
+    row.setOnClickListener(v -> showChannel(channel));
+
+    TextView button = action("Открыть канал",
+        () -> showChannel(channel));
+
+    button.setBackground(surface(theme.getSurface(), 24));
+
+    LinearLayout.LayoutParams params =
+        new LinearLayout.LayoutParams(-1, dp(44));
+
+    params.topMargin = dp(16);
+
+    card.addView(button, params);
+
+    feed.addView(card);
+    space(12);
+}
+private void renderSearch() {
+
+    feed.removeAllViews();
+
+    if (searchResults == null) return;
+
+    for (YouTubeApi.Channel channel : searchResults.channels) {
+        addChannel(channel);
+    }
+
+    if (searchResults.videos.isEmpty()
+            && searchResults.channels.isEmpty()) {
+        status("Ничего не найдено");
+    }
+
+    for (YouTubeApi.Video video : searchResults.videos) {
+        addVideo(video);
+    }
+
+    nextPage = searchResults.nextPageToken;
+    addMore();
+}
 
     // PAGINATION
 
@@ -1375,6 +1488,144 @@ public class MainActivity extends Activity {
     }
 
     // PLAYER
+
+private void showChannel(YouTubeApi.Channel channel) {
+
+    currentTab = "channel";
+    beginScreen();
+
+    int requestId = generation;
+
+    feed.addView(action("← Назад", () -> {
+        if (!currentQuery.isEmpty()) {
+            loadSearch(currentQuery);
+        } else {
+            showHome();
+        }
+    }));
+
+    if (!channel.banner.isEmpty()) {
+
+        ImageView banner = new ImageView(this);
+        banner.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        banner.setBackground(surface(theme.getSurface(), 14));
+        banner.setClipToOutline(true);
+
+        feed.addView(banner,
+            new LinearLayout.LayoutParams(-1, dp(120)));
+
+        loadImage(channel.banner, banner);
+        space(16);
+    }
+
+    ImageView avatar = new ImageView(this);
+    avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    avatar.setBackground(surface(theme.getSurface(), 100));
+    avatar.setClipToOutline(true);
+
+    LinearLayout.LayoutParams avatarParams =
+        new LinearLayout.LayoutParams(dp(100), dp(100));
+
+    avatarParams.gravity = Gravity.CENTER;
+
+    feed.addView(avatar, avatarParams);
+    loadImage(channel.avatar, avatar);
+
+    space(12);
+
+    TextView name = text(channel.title, 28, true);
+    name.setGravity(Gravity.CENTER);
+    feed.addView(name);
+
+    TextView username = text(channel.username, 14, false);
+    username.setGravity(Gravity.CENTER);
+    username.setTextColor(theme.getSecondary());
+    feed.addView(username);
+
+    String subscribers = channel.hiddenSubscribers
+        ? "Подписчики скрыты"
+        : compactCount(channel.subscribers) + " подписчиков";
+
+    status(subscribers + " • "
+        + compactCount(channel.videoCount) + " видео");
+
+    if (!channel.description.isEmpty()) {
+
+        TextView description = text(
+            channel.description, 14, false);
+
+        description.setMaxLines(3);
+        description.setTextColor(theme.getSecondary());
+
+        feed.addView(description);
+
+        description.setOnClickListener(v ->
+            description.setMaxLines(
+                description.getMaxLines() == 3 ? 100 : 3));
+    }
+
+    space(16);
+
+    TextView subscribe = action("Подписаться", () ->
+        openWebsite("https://www.youtube.com/channel/"
+            + channel.id));
+
+    subscribe.setBackground(surface(theme.getText(), 24));
+    subscribe.setTextColor(theme.getBackground());
+
+    feed.addView(subscribe);
+
+    space(24);
+
+    feed.addView(text("Видео", 23, true));
+
+    space(12);
+
+    ProgressBar progress = new ProgressBar(this);
+
+    progress.setIndeterminateTintList(
+        android.content.res.ColorStateList.valueOf(
+            theme.getAccent()));
+
+    LinearLayout.LayoutParams progressParams =
+        new LinearLayout.LayoutParams(dp(36), dp(36));
+
+    progressParams.gravity = Gravity.CENTER;
+
+    feed.addView(progress, progressParams);
+
+    network.execute(() -> {
+        try {
+            YouTubeApi.Feed result =
+                api.channelVideos(channel.id, "");
+
+            runOnUiThread(() -> {
+
+                if (!active(requestId)) return;
+
+                feed.removeView(progress);
+
+                for (YouTubeApi.Video video : result.videos) {
+                    addVideo(video);
+                }
+
+                if (result.videos.isEmpty()) {
+                    status("Нет доступных видео");
+                }
+            });
+
+        } catch (Exception e) {
+
+            runOnUiThread(() -> {
+                if (!active(requestId)) return;
+
+                feed.removeView(progress);
+                status("Не удалось загрузить видео канала");
+            });
+        }
+    });
+}
+
 
     private void openPlayer(String url) {
         Intent intent = new Intent(
