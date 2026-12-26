@@ -9,7 +9,7 @@
 android:roundIcon="@drawable/you_launcher"
         android:name=".YouDebug"
         android:label="YouTube You"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/Theme.YouTubeYou"
         android:usesCleartextTraffic="false"
         android:allowBackup="false">
 
